@@ -5,25 +5,41 @@ import WebKit
 
 @MainActor
 enum DYSharePage {
-    private static let page = DYHiddenPage(tag: "share", scripts: [DYWebScripts.shareBridge], idleSeconds: 300)
+    private static let page = DYHiddenPage(tag: "share", scripts: [DYWebScripts.shareBridge], idleSeconds: 600)
     /// 结果没确认的不许再发，免得对方收到两遍
     private static var unconfirmed = Set<String>()
     private static var busy = false
 
-    static func reset() { page.close(); unconfirmed = [] }
+    private static var warming: Task<Void, Never>?
+    private static var warmingURL: URL?
+
+    static func blocksRetry(_ url: URL, recipient: String) -> Bool {
+        unconfirmed.contains(url.lastPathComponent + "|" + recipient)
+    }
+
+    static func reset() { warming?.cancel(); warming = nil; warmingURL = nil; page.close(); unconfirmed = [] }
 
     /// 预加载：工具条一开就先把作品页和分享框备好，点发送不用现等
     static func prewarm(_ url: URL) {
-        guard !busy, let web = page.open(url) else { return }
-        Task { try? await ready(web, url: url, work: url.lastPathComponent); page.rest() }
+        guard !busy, warmingURL != url, let web = page.open(url) else { return }
+        warming?.cancel()
+        warmingURL = url
+        warming = Task {
+            try? await ready(web, url: url, work: url.lastPathComponent)
+            guard !Task.isCancelled else { return }
+            warmingURL = nil
+            page.rest()
+        }
     }
 
     /// recipient：`1|对方uid` 或 `2|群会话id`
     static func send(_ url: URL, to recipient: String, note: String) async throws {
         let work = url.lastPathComponent, once = work + "|" + recipient
-        guard !unconfirmed.contains(once) else { throw AweError.failed("可能已发送，请到消息中查看") }
+        guard !unconfirmed.contains(once) else { throw AweError.failed("可能已发送，请先去对方会话确认") }
         guard !busy else { throw AweError.failed("正在发送，请稍候") }
         busy = true
+        warming?.cancel()
+        warmingURL = nil
         defer { busy = false; page.rest() }
         guard let web = page.open(url) else { throw AweError.failed("发送失败，请稍后重试") }
         try await ready(web, url: url, work: work)
@@ -43,22 +59,25 @@ enum DYSharePage {
         case "note-unavailable": throw AweError.failed("暂时无法附带留言")
         case "note-rejected": throw AweError.failed("视频已发送，留言发送失败")
         case "note-unconfirmed": throw AweError.failed("视频已发送，留言可能未送达")
-        case "rejected": throw AweError.failed("分享失败，请稍后重试")
+        case "rejected": throw AweError.failed("官方分享框返回发送失败")
         case "missing-recipient": throw AweError.failed("暂时无法分享给对方")
         case "login": throw AweError.needsLogin
         case "not-ready", "wrong-work", "empty": throw AweError.failed("发送失败，请稍后重试")
-        default: throw AweError.failed("可能已发送，请到消息中查看")
+        default: throw AweError.failed("可能已发送，请先去对方会话确认")
         }
     }
 
     /// 等分享框里的联系人出来
     private static func ready(_ web: WKWebView, url: URL, work: String) async throws {
         var asked = false
-        for round in 0..<250 {
+        var lastState = "作品页未就绪"
+        for round in 0..<500 {
+            try Task.checkCancellation()
             if page.failed || page.web !== web { throw AweError.failed("网络连接失败") }
             if web.url?.lastPathComponent == work,
                let raw = try? await web.evaluateJavaScript(DYWebScripts.openSharePanel) as? String,
                let state = (try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: String])?["state"] {
+                lastState = state == "ready" ? "分享联系人未就绪" : "官方分享框未打开"
                 if state == "login" { throw AweError.needsLogin }
                 if state == "ready",
                    let s = try? await web.callAsyncJavaScript("return window.__ddNativeForward.read(expected).state;", arguments: ["expected": work], contentWorld: .page) as? String,
@@ -73,8 +92,8 @@ enum DYSharePage {
                     if !ok { throw AweError.failed("请先完成安全验证") }
                 }
             }
-            try? await Task.sleep(for: .milliseconds(120))
+            try? await Task.sleep(for: .milliseconds(80))
         }
-        throw AweError.failed("发送失败，请稍后重试")
+        throw AweError.failed(lastState + "，等待超时")
     }
 }

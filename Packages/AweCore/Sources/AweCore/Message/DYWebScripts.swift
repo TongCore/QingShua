@@ -319,7 +319,7 @@ enum DYWebScripts {
               complete = true; clearTimeout(timer);
               resolve({state, source, elapsed_ms: String(Date.now() - started)});
             };
-            const timer = setTimeout(() => finish('unconfirmed', 'timeout'), 20000);
+            const timer = setTimeout(() => finish('unconfirmed', 'timeout'), 30000);
             try {
               const pending = snapshot.confirm(user, kind(user) === 2 ? 'group' : 'user', snapshot.list,
                 response => finish(response?.success === true ? 'sent' : response?.success === false ? 'rejected' : 'unconfirmed', 'callback'));
