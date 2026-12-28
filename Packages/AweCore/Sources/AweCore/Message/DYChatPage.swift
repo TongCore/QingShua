@@ -98,7 +98,10 @@ enum DYChatPage {
                 if n.intValue > 0 || (n.intValue < 0 && i > 80) { return true }
             }
             // 登录失效/验证码不会自己好，中途就快速失败，别干等满超时
-            if i > 0, i % 20 == 0, await isLoginPage(web) || await page.isCaptcha() { return false }
+            if i > 0, i % 20 == 0 {
+                if await isLoginPage(web) { return false }
+                if await page.isCaptcha() { return false }
+            }
             try? await Task.sleep(for: .milliseconds(50))
         }
         return false

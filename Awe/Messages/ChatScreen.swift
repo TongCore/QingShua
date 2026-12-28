@@ -133,7 +133,7 @@ struct ChatScreen: View {
 
     /// 失败原因说人话，点红叹号可重发；结果不明的不在这里，不提供重发
     private func failureText(_ m: ChatMessage) -> String {
-        switch m.failureReason {
+        switch m.failureReason ?? "" {
         case "captcha": return "要过验证码，稍后再发"
         case "login-expired": return "登录失效，请重新登录"
         case "not-ready", "no-window": return "发送页没打开，点叹号重发"
