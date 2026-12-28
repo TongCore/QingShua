@@ -43,6 +43,7 @@ struct SettingsScreen: View {
                 Section {
                     VersionRow()
                     UpdateRow()
+                    NavigationLink("使用说明") { GuideScreen().page() }
                     NavigationLink("开源许可") { LicensesScreen().page() }
                 }
                 if client.session == .signedIn {
@@ -108,5 +109,52 @@ private struct StreamSettings: View {
         .navigationTitle("频道")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: order.shown) { _, shown in if !shown.contains(router.stream) { router.stream = order.first } }
+    }
+}
+
+/// 使用说明：当前功能与私信发送注意事项
+struct GuideScreen: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                group("私信", [
+                    "可以发送文字、图片，也可以把抖音视频分享给好友。",
+                    "发送失败会显示具体原因，点红色感叹号可以重新发送。",
+                    "显示「可能已发送」时不要重发，先确认对方有没有收到，避免重复。",
+                    "备用通道走自己的服务器，登录后发送更稳；未登录时仍走原通道。",
+                ])
+                group("刷视频", [
+                    "推荐、关注、同城、直播左右滑切换，频道顺序和开关在设置里改。",
+                    "长按加速、倍速播放、清晰度选档都在播放页工具里。",
+                    "保存到相册：视频和图片都可以存。",
+                    "不感兴趣：长按或工具里点，之后少推这类。",
+                ])
+                group("找内容", [
+                    "搜索支持历史记录，点历史可以直接再搜。",
+                    "收藏和分类在个人页，点赞、收藏、火花需登录抖音。",
+                    "评论可以回复、发表情和配图。",
+                ])
+                group("其他", [
+                    "听抖音：把视频流当歌单听，锁屏可切上下条。",
+                    "有新版本时应用内会提醒，在设置里也能检测更新。",
+                ])
+            }
+            .frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity)
+            .padding(.horizontal, 20).padding(.vertical, 12)
+        }
+        .navigationTitle("使用说明")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func group(_ title: String, _ lines: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            ForEach(lines, id: \.self) { line in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("·").foregroundStyle(.secondary)
+                    Text(line)
+                }
+            }
+        }
     }
 }
