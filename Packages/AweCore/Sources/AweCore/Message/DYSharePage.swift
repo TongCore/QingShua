@@ -32,17 +32,8 @@ enum DYSharePage {
         }
     }
 
-    static func hasRecipient(_ url: URL, recipient: String) async -> Bool {
-        guard let web = page.web, web.url?.lastPathComponent == url.lastPathComponent else { return false }
-        let state = try? await web.callAsyncJavaScript(
-            "return window.__ddNativeForward?.status(expected, recipient);",
-            arguments: ["expected": url.lastPathComponent, "recipient": recipient], contentWorld: .page
-        ) as? String
-        return state == "ready" && page.web === web
-    }
-
-    /// recipient：`1|对方uid` 或 `2|群会话id`
-    static func send(_ url: URL, to recipient: String, note: String) async throws {
+    static func send(_ url: URL, to conversation: Conversation, note: String) async throws {
+        let recipient = conversation.recipient
         let work = url.lastPathComponent, once = work + "|" + recipient
         guard !unconfirmed.contains(once) else { throw AweError.failed("可能已发送，请先去对方会话确认") }
         guard !busy else { throw AweError.failed("正在发送，请稍候") }
@@ -54,13 +45,26 @@ enum DYSharePage {
         guard var web = page.open(url) else { throw AweError.failed("无法打开官方作品页") }
         do {
             try await ready(web, url: url, work: work, recipient: recipient, refreshStale: true)
-        } catch is StalePanel {
-            // 只在调用官方发送之前刷新一次。聊天页切换会话不会更新另一个 WebView 已缓存的列表。
+        } catch let stale as StalePanel {
+            // 列表已加载却缺少目标时才启动聊天页。切换期间作品页仍可能补齐联系人。
+            if !stale.wrongWork {
+                let prepared = await DYChatPage.prepare(conversation: conversation.id,
+                                                        peer: conversation.isGroup ? nil : conversation.peerUID)
+                guard page.web === web else { throw AweError.failed("分享页已关闭") }
+                if prepared == .notSent("login-expired") { throw AweError.needsLogin }
+                DYLiveModel.log("DDFORWARD prepare=\(prepared) elapsed_ms=\(Int(Date().timeIntervalSince(started) * 1000))")
+            }
+            let status = try? await web.callAsyncJavaScript(
+                "return window.__ddNativeForward?.status(expected, recipient);",
+                arguments: ["expected": work, "recipient": recipient], contentWorld: .page
+            ) as? String
             guard page.web === web else { throw AweError.failed("分享页已关闭") }
-            page.close()
-            guard let fresh = page.open(url) else { throw AweError.failed("无法重新打开官方作品页") }
-            web = fresh
-            try await ready(web, url: url, work: work, recipient: recipient)
+            if status != "ready" {
+                page.close()
+                guard let fresh = page.open(url) else { throw AweError.failed("无法重新打开官方作品页") }
+                web = fresh
+                try await ready(web, url: url, work: work, recipient: recipient)
+            }
         }
         guard page.web === web else { throw AweError.failed("分享页已关闭") }
         let t0 = Date()
@@ -90,7 +94,7 @@ enum DYSharePage {
         }
     }
 
-    private struct StalePanel: Error {}
+    private struct StalePanel: Error { let wrongWork: Bool }
 
     private static let reasons = [
         "no-entry": "作品页未找到分享入口",
@@ -108,8 +112,11 @@ enum DYSharePage {
     private static func ready(_ web: WKWebView, url: URL, work: String, recipient: String = "", refreshStale: Bool = false) async throws {
         var asked = false
         var lastState = "作品页未就绪"
-        var staleRounds = 0
-        for round in 0..<500 {
+        var staleSince: Date?
+        let started = Date()
+        var round = 0
+        while Date().timeIntervalSince(started) < 40 {
+            round += 1
             try Task.checkCancellation()
             if page.failed || page.web !== web { throw AweError.failed("分享失败：网络连接失败") }
             if web.url?.lastPathComponent == work {
@@ -129,9 +136,12 @@ enum DYSharePage {
                 if state == "ready" { return }
                 lastState = reasons[state] ?? "官方分享框未就绪"
                 let stale = ["missing-recipient", "empty", "wrong-work"].contains(state)
-                staleRounds = stale ? staleRounds + 1 : 0
-                if refreshStale && staleRounds >= 30 { throw StalePanel() }
-                if staleRounds >= 150 { break }
+                staleSince = stale ? (staleSince ?? Date()) : nil
+                if let staleSince {
+                    let duration = Date().timeIntervalSince(staleSince)
+                    if refreshStale && duration >= 1.5 { throw StalePanel(wrongWork: state == "wrong-work") }
+                    if duration >= 12 { break }
+                }
                 if !recipient.isEmpty, round % 10 == 9, !asked, await page.isCaptcha() {
                     asked = true
                     let ok = await DYCaptchaPage.run(url: url, reason: "分享给好友") {
@@ -142,7 +152,7 @@ enum DYSharePage {
                     if !ok { throw AweError.failed("请先完成安全验证") }
                 }
             }
-            try? await Task.sleep(for: .milliseconds(80))
+            try await Task.sleep(for: .milliseconds(round < 5 ? 100 : 250))
         }
         throw AweError.failed(lastState + "，等待超时")
     }

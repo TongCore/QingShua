@@ -635,7 +635,9 @@ actor DYStreamGate {
 
     /// 有空位就占一个。排队方自己轮询：排队期间这条可能变成当前条，那时要立刻插队，不能继续等。
     func tryAcquirePreload() -> Bool {
+        // 缓冲不足时，即使已等到让路上限也只允许一路后台下载。
         guard active < preloadLimit else { return false }
+        if active > 0 && DYStreamStore.shared.currentNeedsBandwidth() { return false }
         active += 1
         return true
     }

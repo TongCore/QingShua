@@ -176,10 +176,10 @@ public final class Inbox {
         DYSharePage.blocksRetry(post.raw.webURL, recipient: c.recipient)
     }
 
-    /// 分享预热：好友列表、官方聊天页和分享页提前备好，视频页直接发不用切页面
+    /// 分享预热：好友列表和分享页提前备好，视频页直接发不用切页面
     public func prewarmShare(_ post: Post) {
-        Task { await refresh(minInterval: 60) }
-        DYChatPage.warm()
+        guard AweClient.shared.session == .signedIn else { return }
+        Task { await refresh(minInterval: conversations.isEmpty ? 0 : 180) }
         DYSharePage.prewarm(post.raw.webURL)
     }
 
@@ -276,36 +276,11 @@ public final class Inbox {
             if i > 0 { try? await Task.sleep(for: .seconds(.random(in: 1.4...2.4))) }
             // 中途换了账号，剩下的不能用新账号发
             guard generation == AweClient.shared.generation else { sent(c, .needsLogin); continue }
-            var prepareWhy: String?
             do {
                 guard c.isGroup ? !c.id.isEmpty : !c.peerUID.isEmpty else {
                     throw AweError.failed("分享失败：对方账号信息不全，暂时无法分享")
                 }
-                let started = Date()
-                // 已在官方分享框中精确匹配时，直接进入发送前复核。
-                let matched = await DYSharePage.hasRecipient(post.raw.webURL, recipient: c.recipient)
-                if !matched {
-                    DYSharePage.prewarm(post.raw.webURL)
-                    let opened = await DYChatPage.prepare(conversation: c.id, peer: c.peerUID.isEmpty ? nil : c.peerUID)
-                    switch opened {
-                    case .submitted: break
-                    case .notSent(let why):
-                        if why == "login-expired" { throw AweError.needsLogin }
-                        prepareWhy = why
-                        DYLiveModel.log("DDFORWARD 聊天页没切过去 \(why)，继续用分享框发")
-                    case .unconfirmed: prepareWhy = "unconfirmed"
-                    }
-                }
-                DYLiveModel.log("DDFORWARD matched=\(matched) prepare_ms=\(Int(Date().timeIntervalSince(started) * 1000))")
-                guard generation == AweClient.shared.generation else { throw AweError.needsLogin }
-                do {
-                    try await DYSharePage.send(post.raw.webURL, to: c.recipient, note: note.trimmingCharacters(in: .whitespacesAndNewlines))
-                } catch {
-                    if let prepareWhy, case AweError.failed(let msg) = AweError.from(error) {
-                        throw AweError.failed("\(msg)（聊天页也没切过去：\(prepareWhy)）")
-                    }
-                    throw error
-                }
+                try await DYSharePage.send(post.raw.webURL, to: c, note: note.trimmingCharacters(in: .whitespacesAndNewlines))
                 sent(c, nil)
             } catch {
                 let e = await AweClient.shared.verified(AweError.from(error))
