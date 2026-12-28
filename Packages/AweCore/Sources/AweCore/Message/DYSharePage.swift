@@ -5,7 +5,35 @@ import WebKit
 
 @MainActor
 enum DYSharePage {
-    private static let page = DYHiddenPage(tag: "share", scripts: [DYWebScripts.shareBridge], idleSeconds: 600)
+    private static let page: DYHiddenPage = {
+        let page = DYHiddenPage(tag: "share", scripts: [DYWebScripts.shareBridge], idleSeconds: 600)
+        page.configure = { config in
+            // 仅精简隐藏作品页。保留验证图片、脚本、样式和分享接口。
+            let controller = config.userContentController
+            let rules = #"[{"trigger":{"url-filter":".*","resource-type":["media","font"]},"action":{"type":"block"}},{"trigger":{"url-filter":".*","if-domain":["*douyinpic.com"],"resource-type":["image"]},"action":{"type":"block"}}]"#
+            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "awe-share-lean-1", encodedContentRuleList: rules) { [weak controller] list, _ in
+                if let list { controller?.add(list) }
+            }
+        }
+        return page
+    }()
+
+    // 预热交给发送任务时保持正常调度，回执结束后恢复 WebKit 默认策略。
+    private static var idlePolicy: WKPreferences.InactiveSchedulingPolicy?
+    private static func open(_ url: URL) -> WKWebView? {
+        guard let web = page.open(url) else { return nil }
+        let preferences = web.configuration.preferences
+        if idlePolicy == nil { idlePolicy = preferences.inactiveSchedulingPolicy }
+        preferences.inactiveSchedulingPolicy = .none
+        return web
+    }
+
+    private static func rest() {
+        if let idlePolicy { page.web?.configuration.preferences.inactiveSchedulingPolicy = idlePolicy }
+        idlePolicy = nil
+        page.rest()
+    }
+
     /// 结果没确认的不许再发，免得对方收到两遍
     private static var unconfirmed = Set<String>()
     private(set) static var busy = false
@@ -21,14 +49,14 @@ enum DYSharePage {
 
     /// 预加载：工具条一开就先把作品页和分享框备好，点发送不用现等
     static func prewarm(_ url: URL) {
-        guard !busy, warmingURL != url, let web = page.open(url) else { return }
+        guard !busy, warmingURL != url, let web = open(url) else { return }
         warming?.cancel()
         warmingURL = url
         warming = Task {
             try? await ready(web, url: url, work: url.lastPathComponent)
             guard !Task.isCancelled else { return }
             warmingURL = nil
-            page.rest()
+            rest()
         }
     }
 
@@ -40,9 +68,9 @@ enum DYSharePage {
         busy = true
         warming?.cancel()
         warmingURL = nil
-        defer { busy = false; page.rest() }
+        defer { busy = false; rest() }
         let started = Date()
-        guard var web = page.open(url) else { throw AweError.failed("无法打开官方作品页") }
+        guard var web = open(url) else { throw AweError.failed("无法打开官方作品页") }
         do {
             try await ready(web, url: url, work: work, recipient: recipient, refreshStale: true)
         } catch let stale as StalePanel {
@@ -61,7 +89,7 @@ enum DYSharePage {
             guard page.web === web else { throw AweError.failed("分享页已关闭") }
             if status != "ready" {
                 page.close()
-                guard let fresh = page.open(url) else { throw AweError.failed("无法重新打开官方作品页") }
+                guard let fresh = open(url) else { throw AweError.failed("无法重新打开官方作品页") }
                 web = fresh
                 try await ready(web, url: url, work: work, recipient: recipient)
             }
@@ -75,6 +103,7 @@ enum DYSharePage {
         if let raw = try? await web.callAsyncJavaScript("return JSON.stringify(await window.__ddNativeForward.send(expected, recipient, note));",
                                                         arguments: ["expected": work, "recipient": recipient, "note": note], contentWorld: .page) as? String,
            let o = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: String] {
+            DYLiveModel.log("DDFORWARD lookup_ms=\(o["lookup_ms"] ?? "-") video_ms=\(o["elapsed_ms"] ?? "-") note_ms=\(o["note_ms"] ?? "-")")
             source = o["source"] ?? "unknown"
             state = o["state"] == "sent" && o["source"] != "callback" ? "unconfirmed" : o["state"] ?? "unconfirmed"
         }

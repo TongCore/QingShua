@@ -192,7 +192,7 @@ struct ShareSheet: View {
             } else if !isDone {
                 return
             } else if isOpen {
-                try? await Task.sleep(for: .seconds(0.9))
+                try? await Task.sleep(for: .milliseconds(180))
                 dismiss()
             } else { router.say("已发送给\(Self.names(list))") }
         }

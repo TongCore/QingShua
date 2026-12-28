@@ -302,6 +302,7 @@ enum DYWebScripts {
           return true;
         },
         async send(expected, recipient, note = '') {
+          const lookupStart = Date.now();
           let snapshot = inspect(expected), user = null;
           for (let attempt = 0; attempt < 40; attempt++) {
             if (snapshot.state === 'ready') user = snapshot.list.find(row => row && key(row) === recipient) || null;
@@ -327,7 +328,7 @@ enum DYWebScripts {
             const finish = (state, source) => {
               if (complete) return;
               complete = true; clearTimeout(timer);
-              resolve({state, source, elapsed_ms: String(Date.now() - started)});
+              resolve({state, source, lookup_ms: String(started - lookupStart), elapsed_ms: String(Date.now() - started)});
             };
             const timer = setTimeout(() => finish('unconfirmed', 'timeout'), 30000);
             try {
@@ -339,13 +340,14 @@ enum DYWebScripts {
             } catch (e) { finish('unconfirmed', 'exception'); }
           });
           if (videoResult.state !== 'sent' || !hasNote) return videoResult;
+          const noteStart = Date.now();
           // Optional note follows the confirmed video via the same official IM
           // adapter. Never repeat the video if the note fails or times out.
           return await new Promise(resolve => {
             let complete = false;
             const finish = (state, source) => {
               if (complete) return;
-              complete = true; clearTimeout(timer); resolve({state, source});
+              complete = true; clearTimeout(timer); resolve({...videoResult, state, source, note_ms: String(Date.now() - noteStart)});
             };
             const timer = setTimeout(() => finish('note-unconfirmed', 'timeout'), 20000);
             try {
