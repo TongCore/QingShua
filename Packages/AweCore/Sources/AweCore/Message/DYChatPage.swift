@@ -91,13 +91,15 @@ enum DYChatPage {
 
     private static func ready(_ web: WKWebView) async -> Bool {
         let probe = "(document.querySelectorAll('[data-e2e=\"conversation-item\"]').length || window.conversationStore?.conversationMap?.size || (window.conversationStore ? -1 : 0))"
-        for i in 0..<200 {
+        for i in 0..<240 {
             if page.failed || page.web !== web { return false }
             if !web.isLoading, let n = (try? await web.evaluateJavaScript(probe)) as? NSNumber {
                 // -1：私信模块起来了但一条会话都没有，多等几秒确认不是还在加载
-                if n.intValue > 0 || (n.intValue < 0 && i > 60) { return true }
+                if n.intValue > 0 || (n.intValue < 0 && i > 80) { return true }
             }
-            try? await Task.sleep(for: .milliseconds(100))
+            // 登录失效/验证码不会自己好，中途就快速失败，别干等满超时
+            if i > 0, i % 20 == 0, await isLoginPage(web) || await page.isCaptcha() { return false }
+            try? await Task.sleep(for: .milliseconds(50))
         }
         return false
     }
@@ -136,16 +138,19 @@ enum DYChatPage {
     const wait = ms => new Promise(r => setTimeout(r, ms));
     const editor = '[class*="messageMsgInputinputRow"] [contenteditable]';
     const store = window.conversationStore;
+    const curID0 = () => String(store?.curConversation?.id || store?.curConversation?.conversationId || '');
+    // 连着给同一个人发：已经在这个会话里就不用再切一遍
+    if (cid && curID0() === cid && document.querySelector(editor)) { window.__ddNativeChatID = id; return 'ok'; }
     let conv = null;
-    for (let i = 0; cid && i < 30 && !conv; i++) {
+    for (let i = 0; cid && i < 50 && !conv; i++) {
       conv = store?.conversationMap?.get?.(cid) || store?.strangerConversationMap?.get?.(cid) || null;
-      if (!conv) await wait(200);
+      if (!conv) await wait(80);
     }
     let switched = false;
     if (conv && typeof store.setCurConversation === 'function') {
       store.setCurConversation(conv, 'click_conversation');
       const curID = () => String(store.curConversation?.id || store.curConversation?.conversationId || '');
-      for (let i = 0; i < 25 && curID() !== cid; i++) await wait(200);
+      for (let i = 0; i < 60 && curID() !== cid; i++) await wait(80);
       switched = curID() === cid;
     }
     if (!switched && uid) {
@@ -153,10 +158,10 @@ enum DYChatPage {
       if (!official?.adapter) return 'no-adapter';
       try { await official.adapter.openConversation({uid, conversationType: 1, enterMethod: 'share_board'}); } catch (_) { return 'open-failed'; }
       const same = c => c && String(c.toParticipantUserId || '') === uid;
-      for (let i = 0; i < 25 && !same(store?.curConversation); i++) await wait(200);
+      for (let i = 0; i < 60 && !same(store?.curConversation); i++) await wait(80);
       if (store && 'curConversation' in store && !same(store.curConversation)) return 'wrong-conversation';
     } else if (!switched) return 'not-in-list';
-    for (let i = 0; i < 60 && !document.querySelector(editor); i++) await wait(100);
+    for (let i = 0; i < 80 && !document.querySelector(editor); i++) await wait(50);
     if (!document.querySelector(editor)) return 'no-editor';
     window.__ddNativeChatID = id;
     return 'ok';

@@ -731,7 +731,7 @@ final class DYNativeIM {
         var sawHeld = false
         var lastSeen = "rows=-"
         for attempt in 0..<max(1, attempts) {
-            if attempt > 0 { try? await Task.sleep(nanoseconds: 800_000_000) }
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds([300, 500, 800, 1200, 1600][min(attempt - 1, 4)])) }
             guard let rows = try? await recentMessages(c, limit: 30) else { continue }
             lastSeen = "rows=\(rows.count) mineNew=\(rows.filter { $0.sender == selfUID && !baseline.serverIDs.contains($0.serverID) }.count)"
             let mine = rows.filter { $0.sender == selfUID && selfUID > 0 && !baseline.serverIDs.contains($0.serverID) }

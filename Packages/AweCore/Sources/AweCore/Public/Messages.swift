@@ -363,6 +363,7 @@ public final class Chat {
         if DebugInbox.isOn { DebugInbox.fill(self); return }
         #endif
         needsLogin = false
+        composeBegan() // 进聊天页就预热发送页，按发送时不用等网页加载
         // 登录失效了就别再一直问
         while !Task.isCancelled, !needsLogin {
             await refresh()
@@ -533,7 +534,7 @@ public final class Chat {
             round = 0
             guard let c = try? await resolve() else { mark(local, DYIMMessage.sendUnconfirmed); return }
             let seen = await im.deliveryState(c, clientID: "", text: m.text ?? "", since: m.createdMS, baseline: before, attempts: 6)
-            if let page = try? await im.messagePage(c, before: 0) { merge(page.messages) }
+            if seen != .delivered, let page = try? await im.messagePage(c, before: 0) { merge(page.messages) }
             // 网页可能把文字改写过（表情之类），按内容对不上，但服务器确认只多了这一条
             if seen == .delivered { raw.removeAll { $0.clientID == local }; rebuild() } else { mark(local, DYIMMessage.sendUnconfirmed) }
         }
