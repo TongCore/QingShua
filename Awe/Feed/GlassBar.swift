@@ -30,6 +30,7 @@ struct GlassBar: View {
     @Environment(Router.self) private var router
     @State private var from: Double = 0
     @State private var heart = CGRect.zero
+    @State private var shares = false
     @State private var axis: Axis?
     @State private var width: CGFloat = 1
 
@@ -91,6 +92,16 @@ struct GlassBar: View {
                         .accessibilityLabel("赞")
                         .accessibilityValue(r.likes.short)
                         .accessibilityAddTraits(r.isLiked ? .isSelected : [])
+                        Button { shares = true } label: {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 48)
+                                .contentShape(.circle)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("分享视频")
+                        .background(Color.clear.sheet(isPresented: $shares) { ShareSheet(post: post) })
                     }
                 }
                 .id(post.id)
