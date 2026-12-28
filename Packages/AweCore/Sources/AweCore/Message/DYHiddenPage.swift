@@ -19,7 +19,6 @@ final class DYHiddenPage: NSObject, WKNavigationDelegate {
     private let scripts: [String]
     private let tag: String
     private let idleSeconds: Double
-    private var requestedURL: URL?
     private var release: Task<Void, Never>?
     private(set) var failed = false
     /// 建网页之前再加点自己的东西
@@ -42,9 +41,10 @@ final class DYHiddenPage: NSObject, WKNavigationDelegate {
             Self.holder.addSubview(w)
             DYLiveModel.log("DDPAGE \(tag) create")
         }
-        if requestedURL != url || failed || (!w.isLoading && w.url?.path != url.path) {
-            requestedURL = url
+        if w.url?.path != url.path || failed {
+            // 预热还在加载上一条时也要切到新地址，不然等的是错的页面、最后超时失败
             failed = false
+            if w.isLoading { w.stopLoading() }
             w.load(URLRequest(url: url))
         }
         return w
@@ -70,7 +70,6 @@ final class DYHiddenPage: NSObject, WKNavigationDelegate {
         w.stopLoading()
         w.removeFromSuperview()
         web = nil
-        requestedURL = nil
         failed = false
         DYLiveModel.log("DDPAGE \(tag) release")
     }

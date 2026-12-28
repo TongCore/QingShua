@@ -16,7 +16,7 @@ struct ShareSheet: View {
     @State private var isOpen = true
     /// 打开时的那份，发送途中不跟着变
     @State private var last = Inbox.shared.lastShared
-    private enum Step { case waiting, sending, sent, failed, checkConversation }
+    private enum Step { case waiting, sending, sent, failed }
     private var isSending: Bool { steps.values.contains { $0 == .waiting || $0 == .sending } }
     private var isDone: Bool { !steps.isEmpty && steps.values.allSatisfy { $0 == .sent } }
     @FocusState private var typing: Bool
@@ -38,13 +38,11 @@ struct ShareSheet: View {
                     if !last.isEmpty { again(last) }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 8)], spacing: 16) {
                         ForEach(people.prefix(40)) { c in
-                            Button {
-                                if steps[c.id] == .failed { send([c]); return }
-                                withAnimation(.snappy(duration: 0.22)) { problem = nil; if let i = index(c) { chosen.remove(at: i) } else { chosen.append(c) } } } label: { person(c) }.buttonStyle(.plain)
-                                .disabled(isSending || (!steps.isEmpty && steps[c.id] != .failed))
+                            Button { withAnimation(.snappy(duration: 0.22)) { problem = nil; if let i = index(c) { chosen.remove(at: i) } else { chosen.append(c) } } } label: { person(c) }.buttonStyle(.plain)
                                 .accessibilityAddTraits(index(c) != nil ? .isSelected : [])
                         }
                     }
+                    .allowsHitTesting(steps.isEmpty)
                 }
             }
             .padding(.horizontal, 20).padding(.top, 28).padding(.bottom, 12)
@@ -98,13 +96,18 @@ struct ShareSheet: View {
     /// 底下一条：先是留言和发送，发出去以后变成进度
     private var bar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let problem { Text(problem).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6).transition(.opacity) }
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.circle.fill")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Color.brand)
+                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 6).transition(.opacity)
+            }
             HStack(spacing: 8) {
                 Group {
                     if steps.isEmpty {
                         TextField("给\(Self.names(chosen))留言", text: $note).focused($typing).submitLabel(.send).onSubmit { send(chosen) }
                     } else {
-                        Text(isDone ? "已发送给\(Self.names(chosen))" : isSending ? "正在发送给\(Self.names(chosen))" : steps.values.contains(.checkConversation) ? "请先去对方会话确认" : "\(steps.values.count { $0 == .failed }) 人发送失败")
+                        Text(isDone ? "已发送给\(Self.names(chosen))" : isSending ? "正在发送给\(Self.names(chosen))" : "\(steps.values.count { $0 == .failed }) 人发送失败")
                             .contentTransition(.opacity).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
@@ -114,13 +117,12 @@ struct ShareSheet: View {
                     ZStack {
                         if isSending { ProgressView().tint(.black) }
                         else if isDone { Image(systemName: "checkmark").fontWeight(.bold).transition(.scale.combined(with: .opacity)) }
-                        else if !steps.isEmpty && !steps.values.contains(.failed) { Image(systemName: "clock") }
                         else { Text(steps.isEmpty ? "发送" : "重试").fontWeight(.semibold) }
                     }
                     .foregroundStyle(.black).frame(minWidth: 40).frame(height: 30)
                 }
                 .buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(.white)
-                .disabled(isSending || (!steps.isEmpty && !steps.values.contains(.failed)))
+                .allowsHitTesting(!isSending && !isDone)
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
@@ -135,7 +137,7 @@ struct ShareSheet: View {
                 .overlay { if step == .sending { Circle().fill(.black.opacity(0.45)); ProgressView().tint(.white) } }
                 .overlay(alignment: .bottomTrailing) {
                     if isOn, step != .sending, step != .waiting {
-                        Image(systemName: step == .checkConversation ? "clock.circle.fill" : step == .failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill").font(.system(size: 20))
+                        Image(systemName: step == .failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill").font(.system(size: 20))
                             .symbolRenderingMode(.palette).foregroundStyle(step == .failed ? .white : .black, step == .failed ? Color.brand : .white)
                             .contentTransition(.symbolEffect(.replace)).transition(.scale.combined(with: .opacity))
                     }
@@ -164,6 +166,7 @@ struct ShareSheet: View {
         withAnimation(.smooth(duration: 0.25)) {
             problem = nil
             for c in list where index(c) == nil { chosen.append(c) }
+            chosen = chosen.filter { c in list.contains { $0.id == c.id } || steps[c.id] == .sent }
             for c in list { steps[c.id] = .waiting }
             steps[list[0].id] = .sending
         }
@@ -174,7 +177,7 @@ struct ShareSheet: View {
                     left.removeAll { $0.id == c.id }
                     if let error { bad = error }
                     withAnimation(.smooth(duration: 0.25)) {
-                        steps[c.id] = error == nil ? .sent : Inbox.shared.shareBlocksRetry(post, to: c) ? .checkConversation : .failed
+                        steps[c.id] = error == nil ? .sent : .failed
                         if let next = left.first { steps[next.id] = .sending }
                     }
                 }
@@ -182,8 +185,6 @@ struct ShareSheet: View {
             if let bad {
                 if case .needsLogin = bad { withAnimation { steps = [:] }; router.showsLogin = true; return }
                 if isOpen { withAnimation(.smooth(duration: 0.25)) { problem = bad.localizedDescription } } else { router.say(bad.localizedDescription) }
-            } else if !isDone {
-                return
             } else if isOpen {
                 try? await Task.sleep(for: .seconds(0.9))
                 dismiss()

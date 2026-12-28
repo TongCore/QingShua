@@ -23,7 +23,7 @@ struct ChatScreen: View {
                 ForEach(Array(list.enumerated()), id: \.element.id) { i, m in
                     let before = i > 0 ? list[i - 1] : nil
                     let breaks = before.map { m.date.timeIntervalSince($0.date) > 300 } ?? true
-                    if breaks { Text(m.date.moment).font(.caption).monospacedDigit().fixedSize(horizontal: true, vertical: false).foregroundStyle(.secondary).padding(.top, i == 0 ? 8 : 20).padding(.bottom, 10) }
+                    if breaks { Text(m.date.moment).font(.caption).foregroundStyle(.secondary).padding(.top, i == 0 ? 8 : 20).padding(.bottom, 10) }
                     // 同一个人连着说的挨在一起
                     let follows = !breaks && before?.isMine == m.isMine && before?.sender == m.sender && before?.isSystem == false
                     row(m, showsSender: chat.conversation.isGroup && !m.isMine && !follows, leads: !follows)
@@ -196,8 +196,7 @@ private extension ChatMessage {
 extension Date {
     /// 聊天里的时间：今天只写几点，昨天、今年、往年各写一档
     var moment: String {
-        let c = Calendar.current
-        let time = String(format: "%02d:%02d", c.component(.hour, from: self), c.component(.minute, from: self))
+        let c = Calendar.current, time = formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
         if c.isDateInToday(self) { return time }
         if c.isDateInYesterday(self) { return "昨天 \(time)" }
         let d = c.dateComponents([.year, .month, .day], from: self)

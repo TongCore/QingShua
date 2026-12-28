@@ -127,7 +127,7 @@ final class Router {
         notice = text
         noticeTask?.cancel()
         noticeTask = Task {
-            try? await Task.sleep(for: .seconds(2.2))
+            try? await Task.sleep(for: .seconds(3.5))
             if !Task.isCancelled { notice = nil }
         }
     }

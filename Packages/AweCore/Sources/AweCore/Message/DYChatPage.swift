@@ -15,21 +15,21 @@ enum DYChatPage {
         case unconfirmed
     }
 
-    private static let page = DYHiddenPage(tag: "chat", idleSeconds: 300)
+    private static let page = DYHiddenPage(tag: "chat", idleSeconds: 60)
     private static let url = URL(string: "https://www.douyin.com/chat")!
     private static var queue: Task<Void, Never>?
 
     static var loadedWeb: WKWebView? { page.web.flatMap { $0.url?.host == "www.douyin.com" ? $0 : nil } }
 
     /// 点进输入框时先开着，按发送时就不用等网页
-    static func warm() { _ = page.open(url); page.rest() }
+    static func warm() { _ = page.open(url) }
     static func rest() { page.rest() }
     static func close() { page.close() }
 
     /// peer：还没有会话时，用对方的 uid 新开一条
     /// 分享视频前先切到这条会话的对话框页面，分享必须在聊天页里完成
     static func prepare(conversation id: String, peer: String?) async -> Outcome {
-        await exclusive { await run(id: id, peer: peer) { _, _ in .submitted } }
+        await exclusive { await run(id: id, peer: peer, needsEditor: false) { _, _ in .submitted } }
     }
 
     static func send(_ text: String, conversation id: String, peer: String?) async -> Outcome {
@@ -77,7 +77,7 @@ enum DYChatPage {
         return await t.value
     }
 
-    private static func run(id: String, peer: String?, _ body: (WKWebView, String) async -> Outcome) async -> Outcome {
+    private static func run(id: String, peer: String?, needsEditor: Bool = true, _ body: (WKWebView, String) async -> Outcome) async -> Outcome {
         let t0 = Date()
         guard let web = page.open(url) else { return .notSent("no-window") }
         defer { page.rest() }
@@ -86,7 +86,7 @@ enum DYChatPage {
             return .notSent(await isLoginPage(web) ? "login-expired" : "not-ready")
         }
         let key = "conversation:" + (id.isEmpty ? "peer-" + (peer ?? "") : id)
-        let opened = (try? await web.callAsyncJavaScript(DYWebScripts.officialRuntime + openJS, arguments: ["id": key, "cid": id, "uid": peer ?? ""],
+        let opened = (try? await web.callAsyncJavaScript(DYWebScripts.officialRuntime + openJS, arguments: ["id": key, "cid": id, "uid": peer ?? "", "needEditor": needsEditor],
                                                          contentWorld: .page)) as? String ?? "js-error"
         guard opened == "ok" else { return .notSent("open-" + opened) }
         let r = await body(web, key)
@@ -96,7 +96,7 @@ enum DYChatPage {
 
     private static func ready(_ web: WKWebView) async -> Bool {
         let probe = "(document.querySelectorAll('[data-e2e=\"conversation-item\"]').length || window.conversationStore?.conversationMap?.size || (window.conversationStore ? -1 : 0))"
-        for i in 0..<480 {
+        for i in 0..<240 {
             if page.failed || page.web !== web { return false }
             if !web.isLoading, let n = (try? await web.evaluateJavaScript(probe)) as? NSNumber {
                 // -1：私信模块起来了但一条会话都没有，多等几秒确认不是还在加载
@@ -148,10 +148,24 @@ enum DYChatPage {
     const store = window.conversationStore;
     const curID0 = () => String(store?.curConversation?.id || store?.curConversation?.conversationId || '');
     // 连着给同一个人发：已经在这个会话里就不用再切一遍
-    if (cid && curID0() === cid && document.querySelector(editor)) { window.__ddNativeChatID = id; return 'ok'; }
+    if (cid && curID0() === cid && (!needEditor || document.querySelector(editor))) { window.__ddNativeChatID = id; return 'ok'; }
     let conv = null;
+    const findConv = () => {
+      for (const map of [store?.conversationMap, store?.strangerConversationMap]) {
+        if (!map) continue;
+        // 会话仓库的键有的是字符串、有的是数字，两种都试；再不行遍历按 id/对方 uid 对
+        conv = map.get?.(cid) || (Number.isSafeInteger(Number(cid)) ? map.get?.(Number(cid)) : null) || null;
+        if (!conv && typeof map.values === 'function') {
+          for (const c of map.values()) {
+            if (c && (String(c.id || c.conversationId || '') === cid || (uid && String(c.toParticipantUserId || '') === uid))) { conv = c; break; }
+          }
+        }
+        if (conv) return conv;
+      }
+      return null;
+    };
     for (let i = 0; cid && i < 50 && !conv; i++) {
-      conv = store?.conversationMap?.get?.(cid) || store?.strangerConversationMap?.get?.(cid) || null;
+      conv = findConv();
       if (!conv) await wait(80);
     }
     let switched = false;
@@ -162,15 +176,20 @@ enum DYChatPage {
       switched = curID() === cid;
     }
     if (!switched && uid) {
-      const official = window.__ddOfficialIM?.();
+      let official = window.__ddOfficialIM?.();
+      // 私信模块可能还没加载完，等一会儿再判没有
+      for (let i = 0; i < 60 && !official?.adapter; i++) { await wait(80); official = window.__ddOfficialIM?.(); }
       if (!official?.adapter) return 'no-adapter';
       try { await official.adapter.openConversation({uid, conversationType: 1, enterMethod: 'share_board'}); } catch (_) { return 'open-failed'; }
       const same = c => c && String(c.toParticipantUserId || '') === uid;
       for (let i = 0; i < 60 && !same(store?.curConversation); i++) await wait(80);
-      if (!same(store?.curConversation)) return 'wrong-conversation';
+      if (store && 'curConversation' in store && !same(store.curConversation)) return 'wrong-conversation';
     } else if (!switched) return 'not-in-list';
-    for (let i = 0; i < 80 && !document.querySelector(editor); i++) await wait(50);
-    if (!document.querySelector(editor)) return 'no-editor';
+    // 分享只需要会话切过去，不需要输入框；发文字/图片才等输入框
+    if (needEditor) {
+      for (let i = 0; i < 80 && !document.querySelector(editor); i++) await wait(50);
+      if (!document.querySelector(editor)) return 'no-editor';
+    }
     window.__ddNativeChatID = id;
     return 'ok';
     """#
