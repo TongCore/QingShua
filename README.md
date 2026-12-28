@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="docs/icon.png" alt="漫刷" width="112" height="112">
+  <img src="docs/icon.png" alt="轻刷" width="112" height="112">
 </p>
 
-<h1 align="center">漫刷</h1>
+<h1 align="center">轻刷</h1>
 
-[![Version](https://img.shields.io/github/v/release/xiaotong123520/AweNext?label=version&color=161823)](https://github.com/xiaotong123520/AweNext/releases/latest)
+[![Version](https://img.shields.io/github/v/release/xiaotong123520/QingShua?label=version&color=161823)](https://github.com/xiaotong123520/QingShua/releases/latest)
 [![Platform](https://img.shields.io/badge/iOS-26%2B-161823?logo=apple)](#安装)
-[![SwiftUI](https://img.shields.io/badge/Swift-SwiftUI-orange?logo=swift)](https://github.com/xiaotong123520/AweNext)
+[![SwiftUI](https://img.shields.io/badge/Swift-SwiftUI-orange?logo=swift)](https://github.com/xiaotong123520/QingShua)
 [![License](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 
 第三方抖音客户端，适配 iPhone Duo 与普通 iPhone。
@@ -24,7 +24,7 @@
 
 ## 安装
 
-[Releases](https://github.com/xiaotong123520/AweNext/releases/latest) 下载 `Awe.ipa`，用自己的证书签名安装，需要 iOS 26 以上。有新版本时应用内会提醒。
+[Releases](https://github.com/xiaotong123520/QingShua/releases/latest) 下载 `Awe.ipa`，用自己的证书签名安装，需要 iOS 26 以上。有新版本时应用内会提醒。
 
 ## 编译
 
@@ -37,7 +37,7 @@ scripts/build-ipa.sh      # 产物是未签名的 build/Awe.ipa
 
 ## 反馈
 
-有问题或建议可以在 [Issues](https://github.com/xiaotong123520/AweNext/issues) 提出。
+有问题或建议可以在 [Issues](https://github.com/xiaotong123520/QingShua/issues) 提出。
 
 ## 鸣谢
 

@@ -34,7 +34,7 @@ struct SettingsScreen: View {
                     .disabled((cache ?? 0) == 0)
                 }
                 Section {
-                    Link(destination: URL(string: "https://github.com/xiaotong123520/AweNext/issues")!) {
+                    Link(destination: URL(string: "https://github.com/xiaotong123520/QingShua/issues")!) {
                         HStack { Text("反馈"); Spacer(); Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
                     }
                     .foregroundStyle(.primary).accessibilityHint("在 GitHub 上打开")

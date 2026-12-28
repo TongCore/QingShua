@@ -22,7 +22,7 @@ targets:
       path: Awe/Info.plist
       properties:
         CFBundleDevelopmentRegion: zh-Hans
-        CFBundleDisplayName: 漫刷
+        CFBundleDisplayName: 轻刷
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: { UIColorName: LaunchBackground }
