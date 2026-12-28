@@ -135,6 +135,7 @@ public final class Inbox {
     /// minInterval：离上次同步不到这么多秒就不请求
     public func refresh(minInterval: Double = 0) async {
         if let running { return await running.value }
+        guard minInterval == 0 || conversations.isEmpty || !DYSharePage.busy else { return }
         guard AweClient.shared.session == .signedIn, Date.now.timeIntervalSince(lastRefresh) >= minInterval else { return }
         let t = Task { await load() }
         running = t
@@ -288,7 +289,6 @@ public final class Inbox {
                 sent(c, .from(e))
             }
         }
-        lastRefresh = .distantPast
     }
 
     #if DEBUG

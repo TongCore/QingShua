@@ -378,7 +378,13 @@ enum DYWebScripts {
           if (typeof hover !== 'function') continue;
           if (Date.now() - (window.__ddLastHover || 0) < 1200) return result('loading');
           window.__ddLastHover = Date.now();
-          hover({currentTarget: node, target: entry, preventDefault(){}, stopPropagation(){}});
+          if (window.__ddHoverEntry === entry) {
+            window.__ddHoverEntry = null;
+            entry.dispatchEvent(new MouseEvent('mouseover', {bubbles: true, view: window}));
+          } else {
+            window.__ddHoverEntry = entry;
+            hover({currentTarget: node, target: entry, preventDefault(){}, stopPropagation(){}});
+          }
           return result('loading');
         }
         if (Date.now() - (window.__ddLastHover || 0) >= 1200) {

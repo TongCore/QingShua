@@ -8,7 +8,7 @@ enum DYSharePage {
     private static let page = DYHiddenPage(tag: "share", scripts: [DYWebScripts.shareBridge], idleSeconds: 600)
     /// 结果没确认的不许再发，免得对方收到两遍
     private static var unconfirmed = Set<String>()
-    private static var busy = false
+    private(set) static var busy = false
 
     private static var warming: Task<Void, Never>?
     private static var warmingURL: URL?
@@ -47,7 +47,7 @@ enum DYSharePage {
             try await ready(web, url: url, work: work, recipient: recipient, refreshStale: true)
         } catch let stale as StalePanel {
             // 列表已加载却缺少目标时才启动聊天页。切换期间作品页仍可能补齐联系人。
-            if !stale.wrongWork {
+            if !stale.skipChat {
                 let prepared = await DYChatPage.prepare(conversation: conversation.id,
                                                         peer: conversation.isGroup ? nil : conversation.peerUID)
                 guard page.web === web else { throw AweError.failed("分享页已关闭") }
@@ -69,15 +69,17 @@ enum DYSharePage {
         guard page.web === web else { throw AweError.failed("分享页已关闭") }
         let t0 = Date()
         DYLiveModel.log("DDFORWARD panel_ms=\(Int(t0.timeIntervalSince(started) * 1000))")
+        var source = "bridge"
         var state = "unconfirmed"
         if let raw = try? await web.callAsyncJavaScript("return JSON.stringify(await window.__ddNativeForward.send(expected, recipient, note));",
                                                         arguments: ["expected": work, "recipient": recipient, "note": note], contentWorld: .page) as? String,
            let o = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: String] {
+            source = o["source"] ?? "unknown"
             state = o["state"] == "sent" && o["source"] != "callback" ? "unconfirmed" : o["state"] ?? "unconfirmed"
         }
         // 分享框发完和网页发私信一样会换 sessionid，作废原生 cookie，免得接着轮询用旧的被判 session 异常
         DYNativeCookies.invalidate()
-        DYLiveModel.log("DDFORWARD send=\(state) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+        DYLiveModel.log("DDFORWARD send=\(state) source=\(source) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
         if ["unconfirmed", "note-rejected", "note-unconfirmed"].contains(state) { unconfirmed.insert(once) }
         switch state {
         case "sent": return
@@ -94,7 +96,7 @@ enum DYSharePage {
         }
     }
 
-    private struct StalePanel: Error { let wrongWork: Bool }
+    private struct StalePanel: Error { let skipChat: Bool }
 
     private static let reasons = [
         "no-entry": "作品页未找到分享入口",
@@ -113,6 +115,7 @@ enum DYSharePage {
         var asked = false
         var lastState = "作品页未就绪"
         var staleSince: Date?
+        var previous = ""
         let started = Date()
         var round = 0
         while Date().timeIntervalSince(started) < 40 {
@@ -135,11 +138,20 @@ enum DYSharePage {
                 if state == "login" { throw AweError.needsLogin }
                 if state == "ready" { return }
                 lastState = reasons[state] ?? "官方分享框未就绪"
-                let stale = ["missing-recipient", "empty", "wrong-work"].contains(state)
+                if previous != state {
+                    staleSince = nil
+                    previous = state
+                    if !recipient.isEmpty { DYLiveModel.log("DDFORWARD panel_state=\(state) round=\(round)") }
+                }
+                let stuck = state == "loading" && !recipient.isEmpty
+                let stale = stuck || ["missing-recipient", "empty", "wrong-work"].contains(state)
                 staleSince = stale ? (staleSince ?? Date()) : nil
                 if let staleSince {
                     let duration = Date().timeIntervalSince(staleSince)
-                    if refreshStale && duration >= 1.5 { throw StalePanel(wrongWork: state == "wrong-work") }
+                    if refreshStale && duration >= (stuck ? 10 : 1.5) {
+                        DYLiveModel.log("DDFORWARD recover=\(state)")
+                        throw StalePanel(skipChat: stuck || state == "wrong-work")
+                    }
                     if duration >= 12 { break }
                 }
                 if !recipient.isEmpty, round % 10 == 9, !asked, await page.isCaptcha() {
@@ -154,6 +166,7 @@ enum DYSharePage {
             }
             try await Task.sleep(for: .milliseconds(round < 5 ? 100 : 250))
         }
+        if !recipient.isEmpty && page.web === web { page.close() }
         throw AweError.failed(lastState + "，等待超时")
     }
 }

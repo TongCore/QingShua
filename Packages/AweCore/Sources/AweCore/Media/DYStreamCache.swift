@@ -1085,6 +1085,11 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                   !DYStreamStore.shared.isCurrent(e.id), DYStreamStore.shared.currentNeedsBandwidth() {
                 try await Task.sleep(for: .milliseconds(200))
             }
+            // 分享期间暂停新预载，划到当前视频后立即放行。
+            while !DYStreamStore.shared.isCurrent(e.id) {
+                guard await MainActor.run(body: { DYSharePage.busy }) else { break }
+                try await Task.sleep(for: .milliseconds(200))
+            }
             let held = Date().timeIntervalSince(yieldT0)
             if held > 1 { DYLiveModel.log("DDSTREAMYIELD \(e.id.suffix(6)) 让当前条 \(Int(held * 1000))ms") }
             if DYStreamStore.shared.isCurrent(e.id) { level = 1 }
