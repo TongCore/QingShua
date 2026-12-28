@@ -97,9 +97,8 @@ struct LicensesScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Awe 原作者 · huami1314").font(.headline)
-                    Text("请勿将本版本用于商业用途。")
-                    Text("此倡议由本版本维护者提出，不改变 GPL v3 授予的权利。")
+                    Text("维护者倡议 · 禁止商用").font(.headline)
+                    Text("本倡议不具有约束力。GPL v3 允许商业使用。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Divider()
