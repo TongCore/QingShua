@@ -597,10 +597,17 @@ final class DYNativeIM {
     }
 
     /// 全部会话（分页同步，最多 maxPages 页）
-    func loadConversations(maxPages: Int = 20) async throws -> [DYIMConversation] {
+    func loadConversations(maxPages: Int = 20, backgroundRefresh: Bool = false) async throws -> [DYIMConversation] {
         var out: [DYIMConversation] = [], seen = Set<String>()
         var cursor: UInt64 = 0
         for page in 0..<maxPages {
+            // 只延后收件箱同步的后续页，保留游标，避免用半份列表覆盖缓存。
+            if backgroundRefresh && page > 0 {
+                while DYSharePage.busy {
+                    try await Task.sleep(for: .milliseconds(250))
+                }
+                try Task.checkCancellation()
+            }
             // MessageByInitRequestBody：1 version / 2 page / 3 conv_limit / 4 msg_limit（同官方私信页）
             let payload = (cursor > 0 ? DYPB.field(1, cursor) : Data()) + DYPB.field(2, UInt64(page))
                 + DYPB.field(3, 50) + DYPB.field(4, 5)

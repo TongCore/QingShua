@@ -146,7 +146,7 @@ public final class Inbox {
     private func load() async {
         let bridge = AweClient.shared.bridge, im = DYNativeIM.shared, generation = AweClient.shared.generation
         do {
-            let all = try await im.loadConversations(maxPages: 10)
+            let all = try await im.loadConversations(maxPages: 10, backgroundRefresh: true)
             guard !Task.isCancelled, generation == AweClient.shared.generation else { return }
             let list = all.filter { !$0.hiddenInMainList }
             let users = await im.users(list.filter { $0.type == 1 }.map { ($0.peerUID, $0.peerSec) }, bridge: bridge)

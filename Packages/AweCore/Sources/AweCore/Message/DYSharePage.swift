@@ -67,6 +67,7 @@ enum DYSharePage {
             }
         }
         guard page.web === web else { throw AweError.failed("分享页已关闭") }
+        try Task.checkCancellation()
         let t0 = Date()
         DYLiveModel.log("DDFORWARD panel_ms=\(Int(t0.timeIntervalSince(started) * 1000))")
         var source = "bridge"
@@ -143,7 +144,9 @@ enum DYSharePage {
                     previous = state
                     if !recipient.isEmpty { DYLiveModel.log("DDFORWARD panel_state=\(state) round=\(round)") }
                 }
-                let stuck = state == "loading" && !recipient.isEmpty
+                // 弱网下作品页可能一直没有入口。仅在提交前允许重建一次。
+                let noEntry = state == "no-entry" && !recipient.isEmpty
+                let stuck = (state == "loading" && !recipient.isEmpty) || noEntry
                 let stale = stuck || ["missing-recipient", "empty", "wrong-work"].contains(state)
                 staleSince = stale ? (staleSince ?? Date()) : nil
                 if let staleSince {
@@ -152,7 +155,7 @@ enum DYSharePage {
                         DYLiveModel.log("DDFORWARD recover=\(state)")
                         throw StalePanel(skipChat: stuck || state == "wrong-work")
                     }
-                    if duration >= 12 { break }
+                    if duration >= (noEntry ? 20 : 12) { break }
                 }
                 if !recipient.isEmpty, round % 10 == 9, !asked, await page.isCaptcha() {
                     asked = true
