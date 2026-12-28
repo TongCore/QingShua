@@ -351,7 +351,7 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         await new Promise(r => setTimeout(r, 200));
         // 非 +86：在官方页选区号。点开区号入口，再点含目标区号的选项；找不到就继续填号
         if ('\(dial)' !== '+86') {
-          const entry = [...document.querySelectorAll('span,div,a,p,button')].find(e => e.childElementCount === 0 && vis(e) && /^\+\d+$/.test((e.innerText || '').trim()));
+          const entry = [...document.querySelectorAll('span,div,a,p,button')].find(e => e.childElementCount === 0 && vis(e) && /^\\+\\d+$/.test((e.innerText || '').trim()));
           if (entry && (entry.innerText || '').trim() !== '\(dial)') {
             entry.click();
             await new Promise(r => setTimeout(r, 500));
