@@ -97,10 +97,10 @@ struct LicensesScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("轻刷 · QingShua").font(.title2.bold())
-                    Text("轻刷基于 huami1314 的 Awe 修改，遵循 GNU 通用公共许可证第 3 版（GPL-3.0-only）。")
-                    Link("查看轻刷源码", destination: URL(string: "https://github.com/xiaotong123520/QingShua")!)
-                    Link("查看原项目 Awe", destination: URL(string: "https://github.com/huami1314/Awe")!)
+                    Text("Awe 原作者 · huami1314").font(.headline)
+                    Text("请勿将本版本用于商业用途。")
+                    Text("此倡议由本版本维护者提出，不改变 GPL v3 授予的权利。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 Divider()
                 document("NOTICE", title: "版权与第三方声明")
