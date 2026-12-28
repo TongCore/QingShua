@@ -67,7 +67,9 @@ struct ShareSheet: View {
         .quietSheet(dim: 0.55)
         .environment(\.colorScheme, .dark)
         .hostsLogin()
-        .task { await Inbox.shared.refresh(minInterval: 60) }
+        .task(id: post.id) {
+            if client.session == .signedIn { Inbox.shared.prewarmShare(post) }
+        }
     }
 
     private func pill(_ text: String, _ symbol: String) -> some View {

@@ -292,6 +292,7 @@ public final class Inbox {
                     DYLiveModel.log("DDFORWARD 聊天页没切过去 \(why)，继续用分享框发")
                 case .unconfirmed: prepareWhy = "unconfirmed"
                 }
+                guard generation == AweClient.shared.generation else { throw AweError.needsLogin }
                 do {
                     try await DYSharePage.send(post.raw.webURL, to: c.recipient, note: note.trimmingCharacters(in: .whitespacesAndNewlines))
                 } catch {

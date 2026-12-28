@@ -235,8 +235,11 @@ enum DYWebScripts {
         if (typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint') return String(value);
         return null;
       };
-      const kind = user => user.type === 2 || user.type === 'group' ? 2 : 1;
-      const key = user => { const id = identifier(user.uid); return id ? kind(user) + '|' + id : null; };
+      const kind = user => user.type === 2 || user.type === '2' || user.type === 'group' ? 2 : 1;
+      const targetID = user => kind(user) === 2
+        ? identifier(user.conversationId ?? user.conversation_id ?? user.uid)
+        : identifier(user.uid_str) || identifier(user.uid);
+      const key = user => { const id = targetID(user); return id ? kind(user) + '|' + id : null; };
       function inspect(expected) {
         if (location.hostname !== 'www.douyin.com' || !['/video/' + expected, '/note/' + expected].includes(location.pathname.replace(/\/$/, ''))) return {state: 'wrong-work'};
         const panel = document.querySelector('[data-e2e="video-share-container"]');
@@ -262,13 +265,20 @@ enum DYWebScripts {
           if (node.child) stack.push(node.child);
           if (node !== root && node.sibling) stack.push(node.sibling);
         }
-        if (!store || !list || !confirm) return {state: 'not-ready'};
+        if (!store) return {state: 'no-store'};
+        if (!list) return {state: 'no-list'};
+        if (!confirm) return {state: 'no-confirm'};
         if (identifier(store.awemeInfo.awemeId) !== expected) return {state: 'wrong-work'};
         return {state: list.length ? 'ready' : 'empty', store, list, confirm};
       }
       let peopleBaseline = new Map(), peopleHasBaseline = false, peopleSequence = 0, peoplePending = null;
       const peopleNonce = Date.now() + '-' + Math.random();
       window.__ddNativeForward = {
+        status(expected, recipient) {
+          const snapshot = inspect(expected);
+          if (snapshot.state !== 'ready' || !recipient) return snapshot.state;
+          return snapshot.list.some(row => row && key(row) === recipient) ? 'ready' : 'missing-recipient';
+        },
         read(expected, incremental = false) {
           const snapshot = inspect(expected), items = [], seen = new Set();
           for (const user of snapshot.list || []) {
@@ -294,7 +304,7 @@ enum DYWebScripts {
         async send(expected, recipient, note = '') {
           let snapshot = inspect(expected), user = null;
           for (let attempt = 0; attempt < 40; attempt++) {
-            if (snapshot.state === 'ready') user = snapshot.list.find(row => key(row) === recipient) || null;
+            if (snapshot.state === 'ready') user = snapshot.list.find(row => row && key(row) === recipient) || null;
             if (user || !['ready', 'not-ready', 'empty'].includes(snapshot.state)) break;
             await new Promise(resolve => setTimeout(resolve, 200));
             snapshot = inspect(expected);
@@ -339,7 +349,7 @@ enum DYWebScripts {
             };
             const timer = setTimeout(() => finish('note-unconfirmed', 'timeout'), 20000);
             try {
-              const target = kind(user) === 2 ? {conversationId: identifier(user.uid)} : {uid: identifier(user.uid)};
+              const target = kind(user) === 2 ? {conversationId: targetID(user)} : {uid: targetID(user)};
               const pending = official.adapter.sendMessage({...target, conversationType: kind(user), messageInfo: textMessage,
                 options: {enter_method: 'share_board', beforeSend: () => {}, afterSend: result => {
                   const success = result?.[0]?.[0]?.res?.success;
@@ -359,15 +369,21 @@ enum DYWebScripts {
       const result = state => JSON.stringify({state});
       if (location.hostname !== 'www.douyin.com' || !/^\/(video|note)\/\d+\/?$/.test(location.pathname)) return result('wrong-page');
       const entry = document.querySelector('[data-e2e="video-share-icon-container"]') || document.querySelector('[data-e2e="video-player-share"]');
-      if (!entry) return result('loading');
+      if (!entry) return result('no-entry');
       let panel = document.querySelector('[data-e2e="video-share-container"]');
       if (!panel || !panel.textContent.trim()) {
         for (let node = entry, depth = 0; node && depth < 5; node = node.parentElement, depth++) {
           const key = Object.keys(node).find(k => k.startsWith('__reactProps'));
           const hover = key && node[key] && node[key].onMouseEnter;
           if (typeof hover !== 'function') continue;
+          if (Date.now() - (window.__ddLastHover || 0) < 1200) return result('loading');
+          window.__ddLastHover = Date.now();
           hover({currentTarget: node, target: entry, preventDefault(){}, stopPropagation(){}});
           return result('loading');
+        }
+        if (Date.now() - (window.__ddLastHover || 0) >= 1200) {
+          window.__ddLastHover = Date.now();
+          entry.dispatchEvent(new MouseEvent('mouseover', {bubbles: true, view: window}));
         }
         return result('loading');
       }

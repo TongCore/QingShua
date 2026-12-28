@@ -145,7 +145,10 @@ enum DYChatPage {
     private static let openJS = #"""
     const wait = ms => new Promise(r => setTimeout(r, ms));
     const editor = '[class*="messageMsgInputinputRow"] [contenteditable]';
+    // 会话行可能先于网页的会话仓库挂载。
+    for (let i = 0; i < 100 && !window.conversationStore; i++) await wait(50);
     const store = window.conversationStore;
+    if (!store) return 'store-unavailable';
     const curID0 = () => String(store?.curConversation?.id || store?.curConversation?.conversationId || '');
     // 连着给同一个人发：已经在这个会话里就不用再切一遍
     if (cid && curID0() === cid && (!needEditor || document.querySelector(editor))) { window.__ddNativeChatID = id; return 'ok'; }
@@ -180,7 +183,12 @@ enum DYChatPage {
       // 私信模块可能还没加载完，等一会儿再判没有
       for (let i = 0; i < 60 && !official?.adapter; i++) { await wait(80); official = window.__ddOfficialIM?.(); }
       if (!official?.adapter) return 'no-adapter';
-      try { await official.adapter.openConversation({uid, conversationType: 1, enterMethod: 'share_board'}); } catch (_) { return 'open-failed'; }
+      try {
+        await Promise.race([
+          official.adapter.openConversation({uid, conversationType: 1, enterMethod: 'share_board'}),
+          wait(6000)
+        ]);
+      } catch (_) { return 'open-failed'; }
       const same = c => c && String(c.toParticipantUserId || '') === uid;
       for (let i = 0; i < 60 && !same(store?.curConversation); i++) await wait(80);
       if (!same(store?.curConversation)) return 'wrong-conversation';

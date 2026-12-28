@@ -41,8 +41,18 @@ enum DYSharePage {
         warming?.cancel()
         warmingURL = nil
         defer { busy = false; page.rest() }
-        guard let web = page.open(url) else { throw AweError.failed("发送失败，请稍后重试") }
-        try await ready(web, url: url, work: work)
+        guard var web = page.open(url) else { throw AweError.failed("无法打开官方作品页") }
+        do {
+            try await ready(web, url: url, work: work, recipient: recipient, refreshStale: true)
+        } catch is StalePanel {
+            // 只在调用官方发送之前刷新一次。聊天页切换会话不会更新另一个 WebView 已缓存的列表。
+            guard page.web === web else { throw AweError.failed("分享页已关闭") }
+            page.close()
+            guard let fresh = page.open(url) else { throw AweError.failed("无法重新打开官方作品页") }
+            web = fresh
+            try await ready(web, url: url, work: work, recipient: recipient)
+        }
+        guard page.web === web else { throw AweError.failed("分享页已关闭") }
         let t0 = Date()
         var state = "unconfirmed"
         if let raw = try? await web.callAsyncJavaScript("return JSON.stringify(await window.__ddNativeForward.send(expected, recipient, note));",
@@ -62,29 +72,56 @@ enum DYSharePage {
         case "rejected": throw AweError.failed("官方分享框返回发送失败")
         case "missing-recipient": throw AweError.failed("分享失败：分享框里找不到对方，可能不在最近联系人里")
         case "login": throw AweError.needsLogin
-        case "not-ready": throw AweError.failed("分享失败：分享框没加载出来，请稍后重试")
+        case "no-store", "no-list", "no-confirm", "not-ready": throw AweError.failed("分享失败：分享框没加载出来，请稍后重试")
         case "wrong-work": throw AweError.failed("分享失败：分享页打开的不是当前视频，请重试")
         case "empty": throw AweError.failed("分享失败：分享框里没有联系人")
         default: throw AweError.failed("可能已发送，请先去对方会话确认")
         }
     }
 
+    private struct StalePanel: Error {}
+
+    private static let reasons = [
+        "no-entry": "作品页未找到分享入口",
+        "loading": "官方分享框未打开",
+        "no-store": "分享框未加载作品信息",
+        "no-list": "分享框未加载联系人列表",
+        "no-confirm": "官方分享框发送按钮未就绪",
+        "empty": "分享框联系人列表为空",
+        "wrong-work": "分享框作品与当前视频不符",
+        "missing-recipient": "官方分享框联系人中找不到对方",
+        "bridge": "无法读取官方分享框"
+    ]
+
     /// 等分享框里的联系人出来
-    private static func ready(_ web: WKWebView, url: URL, work: String) async throws {
+    private static func ready(_ web: WKWebView, url: URL, work: String, recipient: String = "", refreshStale: Bool = false) async throws {
         var asked = false
         var lastState = "作品页未就绪"
+        var staleRounds = 0
         for round in 0..<500 {
             try Task.checkCancellation()
             if page.failed || page.web !== web { throw AweError.failed("分享失败：网络连接失败") }
-            if web.url?.lastPathComponent == work,
-               let raw = try? await web.evaluateJavaScript(DYWebScripts.openSharePanel) as? String,
-               let state = (try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: String])?["state"] {
-                lastState = state == "ready" ? "分享联系人未就绪" : "官方分享框未打开"
+            if web.url?.lastPathComponent == work {
+                var state = "bridge"
+                if let raw = try? await web.evaluateJavaScript(DYWebScripts.openSharePanel) as? String,
+                   let panel = (try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: String])?["state"] {
+                    state = panel
+                    if panel == "ready" {
+                        state = (try? await web.callAsyncJavaScript(
+                            "return window.__ddNativeForward.status(expected, recipient);",
+                            arguments: ["expected": work, "recipient": recipient], contentWorld: .page
+                        ) as? String) ?? "bridge"
+                    }
+                }
+                try Task.checkCancellation()
                 if state == "login" { throw AweError.needsLogin }
-                if state == "ready",
-                   let s = try? await web.callAsyncJavaScript("return window.__ddNativeForward.read(expected).state;", arguments: ["expected": work], contentWorld: .page) as? String,
-                   s == "ready" { return }
-                if state == "loading", round % 4 == 3, !asked, await page.isCaptcha() {
+                if state == "ready" { return }
+                lastState = reasons[state] ?? "官方分享框未就绪"
+                let stale = ["missing-recipient", "empty", "wrong-work"].contains(state)
+                staleRounds = stale ? staleRounds + 1 : 0
+                if refreshStale && staleRounds >= 30 { throw StalePanel() }
+                if staleRounds >= 150 { break }
+                if !recipient.isEmpty, round % 10 == 9, !asked, await page.isCaptcha() {
                     asked = true
                     let ok = await DYCaptchaPage.run(url: url, reason: "分享给好友") {
                         web.reload()
