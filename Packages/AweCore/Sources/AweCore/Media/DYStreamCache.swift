@@ -745,6 +745,10 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
             if e.wholeURL != nil { return }
             do { try await self.ensureInfo(e) } catch { return }
             while DYStreamStore.shared.isCurrent(e.id), !Task.isCancelled, e.wholeURL == nil {
+                if await self.deferTopUp(e.id) {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    continue
+                }
                 let horizon = DYStreamStore.shared.horizon(e) ?? 0
                 let pos = DYStreamStore.shared.position(e.id) ?? 0
                 e.lock.lock()
@@ -782,6 +786,14 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
         }
     }
 
+    // 只延后推测性下载，在登记 inflight 之前判断，播放器可随时直接取数。
+    private func deferTopUp(_ id: String) async -> Bool {
+        let store = DYStreamStore.shared
+        guard store.isCurrent(id), !store.isStarving(id),
+              let seconds = store.bufferedSeconds(id), seconds >= 6 else { return false }
+        return await MainActor.run { DYSharePage.prioritizingTunnelShare }
+    }
+
     /// Wi-Fi 整条预下：往同一个边下边播文件里补齐缺口（不再另下一份完整文件，避免同一条下两遍）。
     /// 补齐后 finishIfComplete 会把它收成正式缓存。返回是否拼齐。
     func fillWhole(_ item: DYAweme, remote: URL) async -> Bool {
@@ -789,6 +801,10 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
         guard let e = DYStreamStore.shared.entry(key) else { return false }
         do { try await ensureInfo(e) } catch { return false }
         while !Task.isCancelled {
+            if await deferTopUp(e.id) {
+                try? await Task.sleep(for: .milliseconds(200))
+                continue
+            }
             e.lock.lock()
             guard let total = e.total else { e.lock.unlock(); return false }
             if e.complete { e.lock.unlock(); return true }
@@ -1095,7 +1111,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
             }
             // 分享期间暂停新预载，划到当前视频后立即放行。
             while !DYStreamStore.shared.isCurrent(e.id) {
-                guard await MainActor.run(body: { DYSharePage.busy }) else { break }
+                guard await MainActor.run(body: { DYSharePage.deferPreload }) else { break }
                 try await Task.sleep(for: .milliseconds(200))
             }
             let held = Date().timeIntervalSince(yieldT0)

@@ -10,9 +10,11 @@ enum DYSharePage {
         page.configure = { config in
             guard tunnelMode else { return }
             let controller = config.userContentController
-            let rules = #"[{"trigger":{"url-filter":".*","resource-type":["media","font"]},"action":{"type":"block"}},{"trigger":{"url-filter":".*","if-domain":["*douyinpic.com"],"resource-type":["image"]},"action":{"type":"block"}}]"#
-            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "awe-share-lean-1", encodedContentRuleList: rules) { [weak controller] list, _ in
-                if let list { controller?.add(list) }
+            let rules = #"[{"trigger":{"url-filter":".*","resource-type":["media","font"]},"action":{"type":"block"}},{"trigger":{"url-filter":".*","if-domain":["*douyinpic.com"],"resource-type":["image"]},"action":{"type":"block"}},{"trigger":{"url-filter":".*","if-domain":["*douyinvod.com","v5-dy-ov-experiment.zjcdn.com"],"resource-type":["raw"]},"action":{"type":"block"}}]"#
+            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "awe-share-lean-2", encodedContentRuleList: rules) { [weak controller] list, _ in
+                guard let controller else { return }
+                if let list { controller.add(list) }
+                DYLiveModel.log("DDFORWARD lean_rules=\(list != nil)")
             }
         }
         return page
@@ -23,6 +25,7 @@ enum DYSharePage {
     private static var idlePolicy: WKPreferences.InactiveSchedulingPolicy?
     private static func open(_ url: URL) -> WKWebView? {
         let tunnel = DYNetPath.shared.usesTunnel
+        DYLiveModel.log("DDFORWARD tunnel=\(tunnel) stage=\(busy ? "send" : "warm")")
         // 资源规则随分享页创建，仅在提交前切换，避免影响已发出的请求。
         if tunnel != tunnelMode {
             page.close()
@@ -47,6 +50,13 @@ enum DYSharePage {
     private static var unconfirmed = Set<String>()
     private(set) static var busy = false
 
+    // 打开工具栏并不一定会发送，预热只短暂让路。正式发送持续到回执或超时。
+    private static var warmUntil = Date.distantPast
+    static var prioritizingTunnelShare: Bool {
+        tunnelMode && (busy || (warmingURL != nil && Date() < warmUntil))
+    }
+    static var deferPreload: Bool { busy || prioritizingTunnelShare }
+
     private static var warming: Task<Void, Never>?
     private static var warmingURL: URL?
 
@@ -61,6 +71,7 @@ enum DYSharePage {
         guard !busy, warmingURL != url || tunnelMode != DYNetPath.shared.usesTunnel, let web = open(url) else { return }
         warming?.cancel()
         warmingURL = url
+        warmUntil = Date().addingTimeInterval(8)
         warming = Task {
             try? await ready(web, url: url, work: url.lastPathComponent)
             guard !Task.isCancelled else { return }
