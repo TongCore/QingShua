@@ -56,7 +56,7 @@ jobs:
           key: compile-${{ env.XCODE }}-${{ hashFiles('Awe/**', 'Packages/**', 'project.yml') }}
           restore-keys: compile-${{ env.XCODE }}-
 
-      - run: scripts/build-ipa.sh
+      - run: sh scripts/build-ipa.sh
 
       - uses: actions/upload-artifact@v7
         with:
