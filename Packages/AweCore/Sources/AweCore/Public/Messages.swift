@@ -172,6 +172,12 @@ public final class Inbox {
         }
     }
 
+    /// 分享预热：好友列表和官方分享页提前备好
+    public func prewarmShare(_ post: Post) {
+        Task { await refresh(minInterval: 60) }
+        DYSharePage.prewarm(post.raw.webURL)
+    }
+
     public func refreshStrangers() async {
         guard AweClient.shared.session == .signedIn, let list = try? await DYNativeIM.shared.strangerConversations().items else { return }
         let users = await DYNativeIM.shared.users(list.map { ($0.peerUID, $0.peerSec) }, bridge: AweClient.shared.bridge)

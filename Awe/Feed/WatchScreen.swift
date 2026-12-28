@@ -197,11 +197,21 @@ struct WatchScreen: View {
                       .position(x: width - (isBeside ? 20 : 12) - CornerButtons.size.width / 2, y: bottom - CornerButtons.size.height / 2)
               }
               WatchTools(model: model, isMain: isMain, press: press, namesOnRight: press.center.x < width / 2,
-                         room: hasStrip ? full - press.center.y - (isWide ? 0 : Self.barBottom(safe) + 54 - 10) : press.center.y, opensUp: !hasStrip, isOpen: $showsTools) { up in
+                         room: hasStrip ? full - press.center.y - (isWide ? 0 : Self.barBottom(safe) + 54 - 10) : press.center.y, opensUp: !hasStrip, isOpen: $showsTools, onShow: { up in
                   isToolsUp = up
+                  if up, let post = model.current { Inbox.shared.prewarmShare(post) }
                   // 从底下长上来的面板会盖住工具条；停在旁边的不碍事
                   if up, !isWide { showsPanel = false }
-              }
+              }, onLandscape: {
+                  // 横屏全屏：转过去弹幕铺满整屏
+                  if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+                      scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape))
+                  }
+              }, onPiP: {
+                  // 进清屏，回桌面自动小窗，播完接下一条
+                  withAnimation(Self.shrink) { isClean = true; showsTools = false }
+                  router.say("已进清屏，回桌面小窗接着放")
+              })
               .position(press.center)
             }
             // 转屏、折叠以后按钮换了地方

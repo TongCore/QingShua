@@ -5,12 +5,18 @@ import WebKit
 
 @MainActor
 enum DYSharePage {
-    private static let page = DYHiddenPage(tag: "share", scripts: [DYWebScripts.shareBridge], idleSeconds: 45)
+    private static let page = DYHiddenPage(tag: "share", scripts: [DYWebScripts.shareBridge], idleSeconds: 300)
     /// 结果没确认的不许再发，免得对方收到两遍
     private static var unconfirmed = Set<String>()
     private static var busy = false
 
     static func reset() { page.close(); unconfirmed = [] }
+
+    /// 预加载：工具条一开就先把作品页和分享框备好，点发送不用现等
+    static func prewarm(_ url: URL) {
+        guard !busy, let web = page.open(url) else { return }
+        Task { try? await ready(web, url: url, work: url.lastPathComponent); page.rest() }
+    }
 
     /// recipient：`1|对方uid` 或 `2|群会话id`
     static func send(_ url: URL, to recipient: String, note: String) async throws {
@@ -48,7 +54,7 @@ enum DYSharePage {
     /// 等分享框里的联系人出来
     private static func ready(_ web: WKWebView, url: URL, work: String) async throws {
         var asked = false
-        for round in 0..<100 {
+        for round in 0..<250 {
             if page.failed || page.web !== web { throw AweError.failed("网络连接失败") }
             if web.url?.lastPathComponent == work,
                let raw = try? await web.evaluateJavaScript(DYWebScripts.openSharePanel) as? String,
@@ -67,7 +73,7 @@ enum DYSharePage {
                     if !ok { throw AweError.failed("请先完成安全验证") }
                 }
             }
-            try? await Task.sleep(for: .milliseconds(300))
+            try? await Task.sleep(for: .milliseconds(120))
         }
         throw AweError.failed("发送失败，请稍后重试")
     }
