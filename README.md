@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/icon.png" alt="Awe" width="112" height="112">
+  <img src="docs/icon.png" alt="漫刷" width="112" height="112">
 </p>
 
-<h1 align="center">Awe</h1>
+<h1 align="center">漫刷</h1>
 
 [![Version](https://img.shields.io/github/v/release/xiaotong123520/AweNext?label=version&color=161823)](https://github.com/xiaotong123520/AweNext/releases/latest)
 [![Platform](https://img.shields.io/badge/iOS-26%2B-161823?logo=apple)](#安装)
