@@ -449,44 +449,47 @@ private struct MoreMenu<Label: View>: View {
 
 extension Comment.Picture: @retroactive Identifiable { public var id: URL? { full ?? thumb } }
 
+/// 看大图。往下拉，图跟着手指走、后面的页面透出来，拉够了松手就关
 struct PictureViewer: View {
     let url: URL?
     var key = ""
     var data: Data?
     @Environment(\.dismiss) private var dismiss
     @State private var image: UIImage?
-    @State private var drag: CGFloat = 0
+    /// 手指拉了多远，松手或者被系统打断就自己弹回去
+    @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.35))) private var pull = CGSize.zero
+    /// 拉够了，图自己往下走完
+    @State private var fall: CGSize?
+
     var body: some View {
+        let at = fall ?? pull, far = min(max(at.height, 0) / 320, 1)
         NavigationStack {
-            Group {
-                if let image {
-                    Image(uiImage: image).resizable().scaledToFit()
-                        .offset(y: drag)
-                        .scaleEffect(1 - min(max(drag, 0) / 900, 0.18))
-                } else { ProgressView() }
-            }
+            Group { if let image { Image(uiImage: image).resizable().scaledToFit() } else { ProgressView() } }
+                .scaleEffect(1 - far * 0.3)
+                .offset(at)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.black.opacity(1 - min(max(drag, 0) / 420, 0.55)))
+                .contentShape(.rect)
                 .ignoresSafeArea()
-                .gesture(
-                    DragGesture(minimumDistance: 12)
-                        .onChanged { v in
-                            let y = v.translation.height
-                            drag = y > 0 ? y : y / 3
-                        }
-                        .onEnded { v in
-                            if v.translation.height > 120 || v.predictedEndTranslation.height > 260 {
-                                dismiss()
-                            } else {
-                                withAnimation(.spring(duration: 0.32, bounce: 0.18)) { drag = 0 }
-                            }
-                        }
-                )
+                .gesture(DragGesture()
+                    .updating($pull) { v, s, _ in if s != .zero || v.translation.height > 0 { s = v.translation } }
+                    .onEnded { v in if v.translation.height > 110 || (v.translation.height > 20 && v.predictedEndTranslation.height > 320) { leave(from: v.translation) } })
+                .containerBackground(.clear, for: .navigation)
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("关闭", systemImage: "xmark") { dismiss() } } }
         }
+        .background { Color.black.opacity(1 - far).ignoresSafeArea() }
+        .presentationBackground(.clear)
         .environment(\.colorScheme, .dark)
         .task {
             if let data { image = UIImage(data: data) } else if let url { image = await ImageStore.shared.image(url, pixels: 2400, key: key) }
+        }
+    }
+
+    private func leave(from at: CGSize) {
+        fall = at
+        withAnimation(.easeIn(duration: 0.2)) { fall = CGSize(width: at.width, height: 1200) } completion: {
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { dismiss() }
         }
     }
 }

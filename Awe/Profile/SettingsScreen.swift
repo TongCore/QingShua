@@ -7,9 +7,10 @@ struct SettingsScreen: View {
     @Environment(Router.self) private var router
     @State private var wifi = QualityPreference[cellular: false]
     @State private var cellular = QualityPreference[cellular: true]
+    @State private var source = FeedSource.current
     @State private var cache: Int?
     @AppStorage(Appearance.key) private var appearance = 0
-    @AppStorage("autoplay.next") private var autoplayNext = true
+    @AppStorage("play.autonext") private var autoNext = false
 
     var body: some View {
         Form {
@@ -17,8 +18,22 @@ struct SettingsScreen: View {
                 Section {
                     Picker("外观", selection: $appearance) { ForEach(Appearance.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) } }
                     NavigationLink("频道") { StreamSettings().page(.grouped) }
+                    Toggle("自动连播", isOn: $autoNext).tint(.green)
                     Toggle("隐藏消息未读角标", isOn: Bindable(router).hidesBadge).tint(.green)
-                    Toggle("自动连播下一条", isOn: $autoplayNext).tint(.green)
+                }
+                Section {
+                    Picker("推荐来源", selection: $source) {
+                        Text("App").tag(FeedSource.app)
+                        Text("Web").tag(FeedSource.web)
+                    }
+                    .onChange(of: source) { _, s in
+                        FeedSource.current = s
+                        Resume.clear()
+                        // 正在看的这条照常放，后面的换掉
+                        Task { await router.recommended.renew() }
+                    }
+                } footer: {
+                    Text("App 以竖屏短视频为主，不按账号推荐。\nWeb 登录后按账号推荐，横屏长视频较多。")
                 }
                 Section("清晰度") {
                     picker("Wi-Fi", $wifi) { QualityPreference[cellular: false] = $0 }
@@ -127,8 +142,8 @@ struct GuideScreen: View {
                 ])
                 group("刷视频", [
                     "推荐、关注、同城、直播左右滑切换，频道顺序和开关在设置里改。",
-                    "长按加速，往上滑出清晰度轮盘左右选档，松手切换；清晰度也能在播放页工具里选。",
-                    "自动连播：播完自动下一条，画中画里也会接下一条，设置里可关。",
+                    "长按画面中间出轮盘，切清晰度、听抖音、保存、不感兴趣；长按两边加速。",
+                    "自动连播：设置里打开后播完自动下一条，画中画里也会接下一条。",
                     "保存到相册：视频和图片都可以存。",
                     "不感兴趣：长按或工具里点，之后少推这类。",
                 ])

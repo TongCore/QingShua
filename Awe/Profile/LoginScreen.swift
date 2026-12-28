@@ -10,15 +10,20 @@ struct LoginScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var step: Step = .phone
     @State private var phone = ""
-    @State private var dial = "+86"
     @State private var code = ""
     @State private var content: CGFloat = 220
     @State private var base: CGFloat = 0
     @State private var strip: CGFloat = 0
     @FocusState private var focused: Bool
 
-    private var phoneReady: Bool { dial == "+86" ? phone.count == 11 : (5...15).contains(phone.count) }
-    private static let dials = ["+86", "+852", "+853", "+886", "+1", "+44", "+61", "+65", "+81", "+82", "+33", "+49"]
+    /// 上次用的区号
+    @AppStorage("login.area") private var areaID = Area.china.id
+    @State private var picksArea = false
+
+    private var area: Area { Area.all.first { $0.id == areaID } ?? .china }
+    /// 国内固定 11 位，别处长短不一
+    private var digits: ClosedRange<Int> { area.code == "+86" ? 11...11 : 5...15 }
+    private var phoneReady: Bool { digits.contains(phone.count) }
 
     var body: some View {
         Group {
@@ -83,19 +88,28 @@ struct LoginScreen: View {
     private var phoneStep: some View {
         VStack(alignment: .leading, spacing: 12) {
             field {
-                Menu {
-                    ForEach(Self.dials, id: \.self) { d in Button(d) { dial = d } }
-                } label: {
-                    HStack(spacing: 2) { Text(dial); Image(systemName: "chevron.down").font(.caption2.weight(.bold)) }
-                        .foregroundStyle(.secondary)
+                Button { picksArea = true } label: {
+                    HStack(spacing: 3) {
+                        Text(area.code).monospacedDigit()
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(.secondary).frame(height: 54).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("区号 \(area.name) \(area.code)")
+                .sheet(isPresented: $picksArea, onDismiss: { focused = true }) {
+                    AreaPicker(area: area) { areaID = $0.id; phone = String(phone.prefix(digits.upperBound)) }
                 }
                 TextField("手机号", text: $phone).keyboardType(.numberPad).textContentType(.telephoneNumber).focused($focused)
                     .onChange(of: phone) { _, v in
-                        // 自动填充会带上 +86 和空格
-                        let d = v.filter(\.isNumber), n = String((dial == "+86" && d.count > 11 && d.hasPrefix("86") ? d.dropFirst(2) : d[...]).prefix(dial == "+86" ? 11 : 15))
+                        // 自动填充会带上区号和空格
+                        let filled = Area.split(v, now: area)
+                        if let a = filled?.0, a != area { areaID = a.id }
+                        let d = filled?.1 ?? v.filter(\.isNumber)
+                        let n = String((area.code == "+86" && d.count > 11 && d.hasPrefix("86") ? d.dropFirst(2) : d[...]).prefix(digits.upperBound))
                         if n != v { phone = n }
                     }
-            } next: { session.sendCode(to: phone, dial: dial); code = ""; go(.code) }
+            } next: { session.sendCode(to: phone, area: area); code = ""; go(.code) }
                 .disabled(!phoneReady)
             note(session.message, "")
         }
@@ -116,9 +130,9 @@ struct LoginScreen: View {
             } next: { signIn() }
                 .disabled(code.count < 4)
             HStack(alignment: .firstTextBaseline) {
-                Button("\(dial) \(phone)") { go(.phone) }.foregroundStyle(.secondary).monospacedDigit().accessibilityHint("修改手机号")
+                Button("\(area.code) \(phone)") { go(.phone) }.foregroundStyle(.secondary).monospacedDigit().accessibilityHint("修改手机号")
                 Spacer()
-                Button(session.countdown > 0 ? "\(session.countdown) 秒后重发" : "重新发送") { session.sendCode(to: phone, dial: dial) }
+                Button(session.countdown > 0 ? "\(session.countdown) 秒后重发" : "重新发送") { session.sendCode(to: phone, area: area) }
                     .monospacedDigit().disabled(session.countdown > 0)
                     .foregroundStyle(session.countdown > 0 ? .tertiary : .primary)
             }
@@ -220,13 +234,47 @@ struct LoginScreen: View {
 
     private func signIn() {
         guard code.count >= 4, !session.isBusy else { return }
-        session.signIn(phone: phone, code: code, dial: dial)
+        session.signIn(phone: phone, area: area, code: code)
     }
 
     private func go(_ s: Step) {
         withAnimation(.smooth(duration: 0.3)) { step = s }
         focused = s != .qr
         if s == .qr { session.showQR() } else { session.showPhone() }
+    }
+}
+
+/// 选手机号的区号
+private struct AreaPicker: View {
+    let area: Area
+    let pick: (Area) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+
+    var body: some View {
+        let found = text.isEmpty ? Area.all : Area.all.filter { $0.name.localizedStandardContains(text) || $0.code.contains(text) }
+        NavigationStack {
+            List(found) { a in
+                Button { pick(a); dismiss() } label: {
+                    HStack {
+                        Text(a.name)
+                        Text(a.code).foregroundStyle(.secondary).monospacedDigit()
+                        Spacer()
+                        if a == area { Image(systemName: "checkmark").fontWeight(.semibold) }
+                    }
+                    .contentShape(.rect)
+                }
+                .listRowBackground(Color.clear)
+            }
+            .buttonStyle(.plain)
+            .listStyle(.plain)
+            .overlay { if found.isEmpty { ContentUnavailableView.search(text: text) } }
+            .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "国家、地区或区号")
+            .navigationTitle("选择区号")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium, .fraction(0.98)])
+        .quietSheet()
     }
 }
 

@@ -38,6 +38,8 @@ struct NoticesScreen: View {
             list = Paged { try await AweClient.shared.notices(g, $0) }
             await list.loadMore()
             if g == .all, list.error == nil { router.markNoticesRead() }
+            // 打开就是已读，再问一次还剩几条
+            Task { await router.countNotices() }
         }
     }
 
