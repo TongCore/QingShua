@@ -301,6 +301,8 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     public let isMine: Bool
     public let date: Date
     public let state: State
+    /// 发送失败原因码（state 为 failed 时），界面翻成中文提示
+    public let failureReason: String?
     /// 群聊里显示是谁说的
     public let sender: Author?
     let serverID: UInt64
@@ -311,6 +313,7 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
         isMine = m.sender == me && me > 0
         date = Date(timeIntervalSince1970: Double(m.createdMS) / 1000)
         state = m.serverID > 0 ? .sent : m.status == DYIMMessage.sending ? .sending : m.status == DYIMMessage.sendFailed ? .failed : m.status == DYIMMessage.sendUnconfirmed ? .unconfirmed : .sent
+        failureReason = m.failureReason.isEmpty ? nil : m.failureReason
         sender = user.map { Author(.init(name: $0.name, avatar: $0.avatar, secUid: $0.sec, uid: $0.uid)) }
         func ratio(_ w: Int, _ h: Int, _ fallback: Double) -> Double { w > 0 && h > 0 ? Double(w) / Double(h) : fallback }
         switch m.body {
@@ -512,7 +515,7 @@ public final class Chat {
         rebuild()
         // 会话 id 和对方 uid 都没有：肯定发不出去，直接标失败可重发，不走网页也不卡未确认
         guard !conversation.id.isEmpty || !conversation.peerUID.isEmpty else {
-            mark(m.clientID, DYIMMessage.sendFailed)
+            mark(m.clientID, DYIMMessage.sendFailed, reason: "no-conversation")
             return m.clientID
         }
         let local = m.clientID, before = DYIMMessageBaseline(serverIDs: Set(raw.map(\.serverID)), clientIDs: Set(raw.map(\.clientID)))
@@ -520,7 +523,7 @@ public final class Chat {
             let r = await send(conversation.id, conversation.peerUID.isEmpty ? nil : conversation.peerUID)
             if case .notSent(let why) = r {
                 AweClient.log("DDCHAT not-sent \(why)")
-                mark(local, DYIMMessage.sendFailed)
+                mark(local, DYIMMessage.sendFailed, reason: why)
                 return
             }
             // 网页发完抖音换了 sessionid，原生读要用新的，不然这条会被判 session 异常
@@ -537,9 +540,10 @@ public final class Chat {
         return local
     }
 
-    private func mark(_ clientID: String, _ status: Int) {
+    private func mark(_ clientID: String, _ status: Int, reason: String = "") {
         guard let i = raw.firstIndex(where: { $0.serverID == 0 && $0.clientID == clientID }) else { return }
         raw[i].status = status
+        raw[i].failureReason = reason
         rebuild()
     }
 

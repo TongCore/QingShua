@@ -76,7 +76,10 @@ enum DYChatPage {
         let t0 = Date()
         guard let web = page.open(url) else { return .notSent("no-window") }
         defer { page.rest() }
-        guard await ready(web) else { return .notSent(await page.isCaptcha() ? "captcha" : "not-ready") }
+        guard await ready(web) else {
+            if await page.isCaptcha() { return .notSent("captcha") }
+            return .notSent(await isLoginPage(web) ? "login-expired" : "not-ready")
+        }
         let key = "conversation:" + (id.isEmpty ? "peer-" + (peer ?? "") : id)
         let opened = (try? await web.callAsyncJavaScript(DYWebScripts.officialRuntime + openJS, arguments: ["id": key, "cid": id, "uid": peer ?? ""],
                                                          contentWorld: .page)) as? String ?? "js-error"
@@ -99,11 +102,24 @@ enum DYChatPage {
         return false
     }
 
+    /// 网页停在登录页：会话列表永远不出来，别干等到超时
+    private static func isLoginPage(_ web: WKWebView) async -> Bool {
+        let probe = "(/扫码登录|登录后查看|验证码登录/.test(document.body?.innerText || '') && !document.querySelector('[data-e2e=\"conversation-item\"]'))"
+        return ((try? await web.evaluateJavaScript(probe)) as? NSNumber)?.boolValue ?? false
+    }
+
     private static func edit(_ web: WKWebView, key: String, text: String) async throws -> String {
-        let current = try await evaluate(web, key: key, script: "return snapshot();", ["height": 56, "bottom": 0])
-        let now = try await evaluate(web, key: key, script: DYWebScripts.edit, ["previous": current, "text": text, "isDraftWrite": true])
-        guard now == text else { throw Failure(code: "writeNotConfirmed") }
-        return now
+        // 还没点发送，写不进去可以安全地再写一次；点了发送之后绝不重来
+        var last: Error = Failure(code: "writeNotConfirmed")
+        for _ in 0..<2 {
+            do {
+                let current = try await evaluate(web, key: key, script: "return snapshot();", ["height": 56, "bottom": 0])
+                let now = try await evaluate(web, key: key, script: DYWebScripts.edit, ["previous": current, "text": text, "isDraftWrite": true])
+                guard now == text else { throw Failure(code: "writeNotConfirmed") }
+                return now
+            } catch { last = error }
+        }
+        throw last
     }
 
     /// 返回输入框里现在的文字
@@ -125,16 +141,21 @@ enum DYChatPage {
       conv = store?.conversationMap?.get?.(cid) || store?.strangerConversationMap?.get?.(cid) || null;
       if (!conv) await wait(200);
     }
+    let switched = false;
     if (conv && typeof store.setCurConversation === 'function') {
       store.setCurConversation(conv, 'click_conversation');
-    } else if (uid) {
+      const curID = () => String(store.curConversation?.id || store.curConversation?.conversationId || '');
+      for (let i = 0; i < 25 && curID() !== cid; i++) await wait(200);
+      switched = curID() === cid;
+    }
+    if (!switched && uid) {
       const official = window.__ddOfficialIM?.();
       if (!official?.adapter) return 'no-adapter';
       try { await official.adapter.openConversation({uid, conversationType: 1, enterMethod: 'share_board'}); } catch (_) { return 'open-failed'; }
       const same = c => c && String(c.toParticipantUserId || '') === uid;
       for (let i = 0; i < 25 && !same(store?.curConversation); i++) await wait(200);
       if (store && 'curConversation' in store && !same(store.curConversation)) return 'wrong-conversation';
-    } else return 'not-in-list';
+    } else if (!switched) return 'not-in-list';
     for (let i = 0; i < 60 && !document.querySelector(editor); i++) await wait(100);
     if (!document.querySelector(editor)) return 'no-editor';
     window.__ddNativeChatID = id;

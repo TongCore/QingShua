@@ -165,22 +165,22 @@ enum DYWebScripts {
     if(action==='attachment') target=actions()?.querySelector('.semi-upload-add');
     if(action==='emoji') target=actions()?.querySelector('[class*="messageMsgInputiconAction"]');
     if(action==='send') {
-      for(let attempt=0;attempt<=8;attempt++) {
+      for(let attempt=0;attempt<=40;attempt++) {
         if(window.__ddNativeChatID!==id || !element.isConnected || rawText()!==expected) return 'sendUnavailable';
         target=sendButton();
         if(target && !target.disabled && target.getAttribute('aria-disabled')!=='true' && Number(getComputedStyle(target).opacity)>0.5) {
           invoke(target);
-          for(let confirmation=0;confirmation<=20;confirmation++) {
+          for(let confirmation=0;confirmation<=40;confirmation++) {
             if(window.__ddNativeChatID!==id || !element.isConnected) return 'sendUnconfirmed';
             if(rawText()==='') {
               const updated=snapshot();
               if(updated) return updated;
             }
-            if(confirmation<20) await sleep(25);
+            if(confirmation<40) await sleep(50);
           }
           return 'sendUnconfirmed';
         }
-        if(attempt<8) await sleep(25);
+        if(attempt<40) await sleep(50);
       }
       return 'sendUnavailable';
     }

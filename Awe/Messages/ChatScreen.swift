@@ -120,10 +120,30 @@ struct ChatScreen: View {
         switch m.state {
         case .sending: ProgressView().controlSize(.small).padding(.bottom, 10)
         case .failed:
-            Button("重新发送", systemImage: "exclamationmark.circle.fill") { if Features.sendingEnabled { chat.retry(m) } else { router.say(Features.sendingNote) } }
-                .labelStyle(.iconOnly).foregroundStyle(.red).buttonStyle(.plain).frame(width: 32, height: 40)
+            VStack(alignment: .trailing, spacing: 2) {
+                Button("重新发送", systemImage: "exclamationmark.circle.fill") { if Features.sendingEnabled { chat.retry(m) } else { router.say(Features.sendingNote) } }
+                    .labelStyle(.iconOnly).foregroundStyle(.red).buttonStyle(.plain).frame(width: 32, height: 32)
+                Text(failureText(m)).font(.caption2).foregroundStyle(.red)
+                    .multilineTextAlignment(.trailing).frame(maxWidth: 130, alignment: .trailing)
+            }
         case .unconfirmed: Text("可能已发送").font(.caption2).foregroundStyle(.secondary).padding(.bottom, 12)
         case .sent: EmptyView()
+        }
+    }
+
+    /// 失败原因说人话，点红叹号可重发；结果不明的不在这里，不提供重发
+    private func failureText(_ m: ChatMessage) -> String {
+        switch m.failureReason {
+        case "captcha": return "要过验证码，稍后再发"
+        case "login-expired": return "登录失效，请重新登录"
+        case "not-ready", "no-window": return "发送页没打开，点叹号重发"
+        case "open-not-in-list", "no-conversation": return "没找到这条会话，点叹号重发"
+        case "open-no-editor", "editorUnavailable": return "输入框没出现，点叹号重发"
+        case "open-wrong-conversation", "conversationChanged": return "会话切错了，点叹号重发"
+        case "sendUnavailable": return "发送按钮不可用，点叹号重发"
+        case "writeNotConfirmed", "draftChanged", "mappingUnavailable", "writeRejected": return "文字没写进去，点叹号重发"
+        case "uploadUnavailable", "modalUnavailable": return "图片没发出去，点叹号重发"
+        default: return "没发出去，点叹号重发"
         }
     }
 

@@ -130,6 +130,7 @@ struct DYIMMessage: Equatable, Identifiable {
     var indexV2: UInt64 = 0         // index_in_conversation_v2（已读上报用）
     var status: Int = 0             // 12 status
     var clientID: String = ""       // ext s:client_message_id
+    var failureReason: String = ""  // 本地发送失败原因码，只在自己刚发的气泡上
     var ext: [String: String] = [:]
     /// 系统提示（SYSTEM=1 / SYSTEM_COMPAT=1006 / 服务端下发）：如「对方回复或关注你之前，只能发送一条文字消息」
     var isSystem: Bool { type == 1 || type == 1006 || ext["a:is_server"] == "true" }
