@@ -81,7 +81,7 @@ enum DYChatPage {
         let t0 = Date()
         guard let web = page.open(url) else { return .notSent("no-window") }
         defer { page.rest() }
-        guard await ready(web) else {
+        guard await ready(web, needsEditor: needsEditor) else {
             if await page.isCaptcha() { return .notSent("captcha") }
             return .notSent(await isLoginPage(web) ? "login-expired" : "not-ready")
         }
@@ -94,7 +94,19 @@ enum DYChatPage {
         return r
     }
 
-    private static func ready(_ web: WKWebView) async -> Bool {
+    private static func ready(_ web: WKWebView, needsEditor: Bool) async -> Bool {
+        // 分享框可独立发送。只等聊天模块，不等图片等资源加载完。
+        if !needsEditor {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while ContinuousClock.now < deadline {
+                guard page.web === web, !page.failed else { return false }
+                if web.url?.host == url.host, web.url?.path == url.path,
+                   let ready = try? await web.evaluateJavaScript("Boolean(window.conversationStore)") as? Bool,
+                   ready { return true }
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+            return false
+        }
         let probe = "(document.querySelectorAll('[data-e2e=\"conversation-item\"]').length || window.conversationStore?.conversationMap?.size || (window.conversationStore ? -1 : 0))"
         for i in 0..<480 {
             if page.failed || page.web !== web { return false }
@@ -144,9 +156,11 @@ enum DYChatPage {
     /// 走网页自己的会话仓库切过去（跟点会话行是同一个入口）；没有这条会话就请官方模块按 uid 开一条
     private static let openJS = #"""
     const wait = ms => new Promise(r => setTimeout(r, ms));
+    const deadline = needEditor ? Infinity : performance.now() + 1800;
+    const inTime = () => performance.now() < deadline;
     const editor = '[class*="messageMsgInputinputRow"] [contenteditable]';
     // 会话行可能先于网页的会话仓库挂载。
-    for (let i = 0; i < 100 && !window.conversationStore; i++) await wait(50);
+    for (let i = 0; i < 100 && inTime() && !window.conversationStore; i++) await wait(50);
     const store = window.conversationStore;
     if (!store) return 'store-unavailable';
     const curID0 = () => String(store?.curConversation?.id || store?.curConversation?.conversationId || '');
@@ -167,7 +181,7 @@ enum DYChatPage {
       }
       return null;
     };
-    for (let i = 0; cid && i < 50 && !conv; i++) {
+    for (let i = 0; cid && i < 50 && inTime() && !conv; i++) {
       conv = findConv();
       if (!conv) await wait(80);
     }
@@ -175,22 +189,23 @@ enum DYChatPage {
     if (conv && typeof store.setCurConversation === 'function') {
       store.setCurConversation(conv, 'click_conversation');
       const curID = () => String(store.curConversation?.id || store.curConversation?.conversationId || '');
-      for (let i = 0; i < 60 && curID() !== cid; i++) await wait(80);
+      for (let i = 0; i < 60 && inTime() && curID() !== cid; i++) await wait(80);
       switched = curID() === cid;
     }
+    if (!inTime() && !switched) return 'prepare-timeout';
     if (!switched && uid) {
       let official = window.__ddOfficialIM?.();
       // 私信模块可能还没加载完，等一会儿再判没有
-      for (let i = 0; i < 60 && !official?.adapter; i++) { await wait(80); official = window.__ddOfficialIM?.(); }
+      for (let i = 0; i < 60 && inTime() && !official?.adapter; i++) { await wait(80); official = window.__ddOfficialIM?.(); }
       if (!official?.adapter) return 'no-adapter';
       try {
         await Promise.race([
           official.adapter.openConversation({uid, conversationType: 1, enterMethod: 'share_board'}),
-          wait(6000)
+          wait(needEditor ? 6000 : Math.max(0, deadline - performance.now()))
         ]);
       } catch (_) { return 'open-failed'; }
       const same = c => c && String(c.toParticipantUserId || '') === uid;
-      for (let i = 0; i < 60 && !same(store?.curConversation); i++) await wait(80);
+      for (let i = 0; i < 60 && inTime() && !same(store?.curConversation); i++) await wait(80);
       if (!same(store?.curConversation)) return 'wrong-conversation';
     } else if (!switched) return 'not-in-list';
     // 分享只需要会话切过去，不需要输入框；发文字/图片才等输入框

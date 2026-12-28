@@ -281,17 +281,22 @@ public final class Inbox {
                 guard c.isGroup ? !c.id.isEmpty : !c.peerUID.isEmpty else {
                     throw AweError.failed("分享失败：对方账号信息不全，暂时无法分享")
                 }
-                // 视频页直接分享：先在隐藏的官方聊天页里切到这条会话（不用用户切页面）。
-                // 切不过不直接判失败——分享框本身也可能发得出去，继续试；两边都失败再把原因一起报出来
-                let opened = await DYChatPage.prepare(conversation: c.id, peer: c.peerUID.isEmpty ? nil : c.peerUID)
-                switch opened {
-                case .submitted: break
-                case .notSent(let why):
-                    if why == "login-expired" { throw AweError.needsLogin }
-                    prepareWhy = why
-                    DYLiveModel.log("DDFORWARD 聊天页没切过去 \(why)，继续用分享框发")
-                case .unconfirmed: prepareWhy = "unconfirmed"
+                let started = Date()
+                // 已在官方分享框中精确匹配时，直接进入发送前复核。
+                let matched = await DYSharePage.hasRecipient(post.raw.webURL, recipient: c.recipient)
+                if !matched {
+                    DYSharePage.prewarm(post.raw.webURL)
+                    let opened = await DYChatPage.prepare(conversation: c.id, peer: c.peerUID.isEmpty ? nil : c.peerUID)
+                    switch opened {
+                    case .submitted: break
+                    case .notSent(let why):
+                        if why == "login-expired" { throw AweError.needsLogin }
+                        prepareWhy = why
+                        DYLiveModel.log("DDFORWARD 聊天页没切过去 \(why)，继续用分享框发")
+                    case .unconfirmed: prepareWhy = "unconfirmed"
+                    }
                 }
+                DYLiveModel.log("DDFORWARD matched=\(matched) prepare_ms=\(Int(Date().timeIntervalSince(started) * 1000))")
                 guard generation == AweClient.shared.generation else { throw AweError.needsLogin }
                 do {
                     try await DYSharePage.send(post.raw.webURL, to: c.recipient, note: note.trimmingCharacters(in: .whitespacesAndNewlines))

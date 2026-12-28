@@ -32,6 +32,15 @@ enum DYSharePage {
         }
     }
 
+    static func hasRecipient(_ url: URL, recipient: String) async -> Bool {
+        guard let web = page.web, web.url?.lastPathComponent == url.lastPathComponent else { return false }
+        let state = try? await web.callAsyncJavaScript(
+            "return window.__ddNativeForward?.status(expected, recipient);",
+            arguments: ["expected": url.lastPathComponent, "recipient": recipient], contentWorld: .page
+        ) as? String
+        return state == "ready" && page.web === web
+    }
+
     /// recipient：`1|对方uid` 或 `2|群会话id`
     static func send(_ url: URL, to recipient: String, note: String) async throws {
         let work = url.lastPathComponent, once = work + "|" + recipient
@@ -41,6 +50,7 @@ enum DYSharePage {
         warming?.cancel()
         warmingURL = nil
         defer { busy = false; page.rest() }
+        let started = Date()
         guard var web = page.open(url) else { throw AweError.failed("无法打开官方作品页") }
         do {
             try await ready(web, url: url, work: work, recipient: recipient, refreshStale: true)
@@ -54,6 +64,7 @@ enum DYSharePage {
         }
         guard page.web === web else { throw AweError.failed("分享页已关闭") }
         let t0 = Date()
+        DYLiveModel.log("DDFORWARD panel_ms=\(Int(t0.timeIntervalSince(started) * 1000))")
         var state = "unconfirmed"
         if let raw = try? await web.callAsyncJavaScript("return JSON.stringify(await window.__ddNativeForward.send(expected, recipient, note));",
                                                         arguments: ["expected": work, "recipient": recipient, "note": note], contentWorld: .page) as? String,
