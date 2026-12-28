@@ -8,7 +8,7 @@ enum DYSharePage {
     private static let page: DYHiddenPage = {
         let page = DYHiddenPage(tag: "share", scripts: [DYWebScripts.shareBridge], idleSeconds: 600)
         page.configure = { config in
-            // 仅精简隐藏作品页。保留验证图片、脚本、样式和分享接口。
+            guard tunnelMode else { return }
             let controller = config.userContentController
             let rules = #"[{"trigger":{"url-filter":".*","resource-type":["media","font"]},"action":{"type":"block"}},{"trigger":{"url-filter":".*","if-domain":["*douyinpic.com"],"resource-type":["image"]},"action":{"type":"block"}}]"#
             WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "awe-share-lean-1", encodedContentRuleList: rules) { [weak controller] list, _ in
@@ -19,9 +19,18 @@ enum DYSharePage {
     }()
 
     // 预热交给发送任务时保持正常调度，回执结束后恢复 WebKit 默认策略。
+    private static var tunnelMode = false
     private static var idlePolicy: WKPreferences.InactiveSchedulingPolicy?
     private static func open(_ url: URL) -> WKWebView? {
+        let tunnel = DYNetPath.shared.usesTunnel
+        // 资源规则随分享页创建，仅在提交前切换，避免影响已发出的请求。
+        if tunnel != tunnelMode {
+            page.close()
+            idlePolicy = nil
+            tunnelMode = tunnel
+        }
         guard let web = page.open(url) else { return nil }
+        guard tunnel else { return web }
         let preferences = web.configuration.preferences
         if idlePolicy == nil { idlePolicy = preferences.inactiveSchedulingPolicy }
         preferences.inactiveSchedulingPolicy = .none
@@ -49,7 +58,7 @@ enum DYSharePage {
 
     /// 预加载：工具条一开就先把作品页和分享框备好，点发送不用现等
     static func prewarm(_ url: URL) {
-        guard !busy, warmingURL != url, let web = open(url) else { return }
+        guard !busy, warmingURL != url || tunnelMode != DYNetPath.shared.usesTunnel, let web = open(url) else { return }
         warming?.cancel()
         warmingURL = url
         warming = Task {

@@ -176,6 +176,14 @@ enum DYNetPolicy {
 final class DYNetPath: @unchecked Sendable {
     static let shared = DYNetPath()
     private let monitor = NWPathMonitor()
+    /// 仅供分享页判断当前路径是否使用隧道，不改变网络路由。
+    var usesTunnel: Bool {
+        let path = monitor.currentPath
+        return path.status == .satisfied && path.usesInterfaceType(.other) &&
+            path.availableInterfaces.contains { interface in
+                ["utun", "ipsec", "ppp", "tun"].contains { interface.name.hasPrefix($0) }
+            }
+    }
     private let lock = NSLock()
     private var _cellular = false
     var cellular: Bool { lock.lock(); defer { lock.unlock() }; return _cellular }
