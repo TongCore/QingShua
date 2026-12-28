@@ -7,6 +7,10 @@ import SwiftUI
 struct SpeedHold: UIGestureRecognizerRepresentable {
     let pool: PlayerPool
     @Binding var locks: Bool
+    /// 往上滑：清晰度轮盘开着，左右滑选档（步数），松手由外面切换
+    @Binding var wheel: Bool
+    @Binding var wheelStep: Int
+    var onWheelEnd: (Int) -> Void = { _ in }
     let allows: () -> Bool
 
     static let range: ClosedRange<Float> = 0.25...3
@@ -35,6 +39,8 @@ struct SpeedHold: UIGestureRecognizerRepresentable {
             c.active = true
             c.origin = at
             locks = false
+            wheel = false
+            wheelStep = 0
             pool.boost = 2
             // 暂停着长按：直接用倍速放起来，松手后接着放
             if pool.clock.isPaused { pool.resume() }
@@ -42,6 +48,13 @@ struct SpeedHold: UIGestureRecognizerRepresentable {
             c.tick.prepare()
         case .changed:
             guard c.active else { return }
+            // 往上滑出轮盘：不再是倍速，左右选清晰度
+            if at.y - c.origin.y < -Self.pull { if !wheel { wheel = true; pool.boost = nil; c.hit.impactOccurred() } }
+            if wheel {
+                let s = Int(((at.x - c.origin.x) / 44).rounded())
+                if s != wheelStep { wheelStep = s; c.tick.selectionChanged(); c.tick.prepare() }
+                return
+            }
             let down = at.y - c.origin.y > Self.pull
             if down != locks { locks = down; c.hit.impactOccurred(intensity: 0.7) }
             // 往下锁的时候手会歪，挡位不再跟着变
@@ -55,6 +68,7 @@ struct SpeedHold: UIGestureRecognizerRepresentable {
             if g.state == .ended, locks, let b = pool.boost { pool.rate = b }
             pool.boost = nil
             locks = false
+            if wheel { onWheelEnd(wheelStep); wheel = false; wheelStep = 0 }
             c.hit.impactOccurred()
         default: break
         }
@@ -81,5 +95,38 @@ struct SpeedLabel: View {
         .animation(.snappy(duration: 0.18), value: speed)
         .animation(.snappy(duration: 0.18), value: locks)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// 长按上滑的清晰度轮盘：档位围一圈，左右滑选，松手切换
+struct QualityWheel: View {
+    let qualities: [Quality]
+    let current: Quality
+    let step: Int
+    private var selected: Int {
+        let base = qualities.firstIndex(of: current) ?? 0
+        return min(max(base + step, 0), max(qualities.count - 1, 0))
+    }
+    var body: some View {
+        ZStack {
+            Circle().fill(.black.opacity(0.45)).frame(width: 210, height: 210)
+                .glassEffect(.regular.tint(.black.opacity(0.2)), in: .circle)
+            ForEach(Array(qualities.enumerated()), id: \.offset) { i, q in
+                let angle = qualities.count > 1 ? Double(i) / Double(qualities.count) * 360 - 90 : -90
+                Text(q.title)
+                    .font(.subheadline.weight(i == selected ? .bold : .medium))
+                    .foregroundStyle(i == selected ? .black : .white)
+                    .padding(.horizontal, 10).frame(height: 34)
+                    .background(i == selected ? Color.white : Color.white.opacity(0.18), in: .capsule)
+                    .offset(x: cos(angle * .pi / 180) * 72, y: sin(angle * .pi / 180) * 72)
+            }
+            VStack(spacing: 2) {
+                Text(qualities.indices.contains(selected) ? qualities[selected].title : "自动").font(.title3.bold())
+                Text("松手切换").font(.caption).foregroundStyle(.white.opacity(0.7))
+            }
+            .foregroundStyle(.white)
+        }
+        .animation(.snappy(duration: 0.18), value: selected)
+        .allowsHitTesting(false)
     }
 }

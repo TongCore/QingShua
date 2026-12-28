@@ -10,13 +10,15 @@ struct LoginScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var step: Step = .phone
     @State private var phone = ""
+    @State private var dial = "+86"
     @State private var code = ""
     @State private var content: CGFloat = 220
     @State private var base: CGFloat = 0
     @State private var strip: CGFloat = 0
     @FocusState private var focused: Bool
 
-    private var phoneReady: Bool { phone.count == 11 }
+    private var phoneReady: Bool { dial == "+86" ? phone.count == 11 : (5...15).contains(phone.count) }
+    private static let dials = ["+86", "+852", "+853", "+886", "+1", "+44", "+61", "+65", "+81", "+82", "+33", "+49"]
 
     var body: some View {
         Group {
@@ -81,14 +83,19 @@ struct LoginScreen: View {
     private var phoneStep: some View {
         VStack(alignment: .leading, spacing: 12) {
             field {
-                Text("+86").foregroundStyle(.secondary)
+                Menu {
+                    ForEach(Self.dials, id: \.self) { d in Button(d) { dial = d } }
+                } label: {
+                    HStack(spacing: 2) { Text(dial); Image(systemName: "chevron.down").font(.caption2.weight(.bold)) }
+                        .foregroundStyle(.secondary)
+                }
                 TextField("手机号", text: $phone).keyboardType(.numberPad).textContentType(.telephoneNumber).focused($focused)
                     .onChange(of: phone) { _, v in
                         // 自动填充会带上 +86 和空格
-                        let d = v.filter(\.isNumber), n = String((d.count > 11 && d.hasPrefix("86") ? d.dropFirst(2) : d[...]).prefix(11))
+                        let d = v.filter(\.isNumber), n = String((dial == "+86" && d.count > 11 && d.hasPrefix("86") ? d.dropFirst(2) : d[...]).prefix(dial == "+86" ? 11 : 15))
                         if n != v { phone = n }
                     }
-            } next: { session.sendCode(to: phone); code = ""; go(.code) }
+            } next: { session.sendCode(to: phone, dial: dial); code = ""; go(.code) }
                 .disabled(!phoneReady)
             note(session.message, "")
         }
@@ -109,9 +116,9 @@ struct LoginScreen: View {
             } next: { signIn() }
                 .disabled(code.count < 4)
             HStack(alignment: .firstTextBaseline) {
-                Button("+86 \(phone)") { go(.phone) }.foregroundStyle(.secondary).monospacedDigit().accessibilityHint("修改手机号")
+                Button("\(dial) \(phone)") { go(.phone) }.foregroundStyle(.secondary).monospacedDigit().accessibilityHint("修改手机号")
                 Spacer()
-                Button(session.countdown > 0 ? "\(session.countdown) 秒后重发" : "重新发送") { session.sendCode(to: phone) }
+                Button(session.countdown > 0 ? "\(session.countdown) 秒后重发" : "重新发送") { session.sendCode(to: phone, dial: dial) }
                     .monospacedDigit().disabled(session.countdown > 0)
                     .foregroundStyle(session.countdown > 0 ? .tertiary : .primary)
             }
@@ -213,7 +220,7 @@ struct LoginScreen: View {
 
     private func signIn() {
         guard code.count >= 4, !session.isBusy else { return }
-        session.signIn(phone: phone, code: code)
+        session.signIn(phone: phone, code: code, dial: dial)
     }
 
     private func go(_ s: Step) {

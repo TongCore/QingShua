@@ -133,12 +133,21 @@ final class FeedCell: UICollectionViewCell {
         let top = safe.top + 4, spans = r.minY - top > 40 && r.width > r.height
         // 时间和按钮那一栏只到 320 左右，弹幕不从它后面过；整个在它下面就不用让
         let clear = (spans ? r.minY - 100 : r.minY) > 320 ? r.width : min(r.width, bounds.width - systemRight - r.minX)
-        danmaku.frame = CGRect(x: r.minX, y: spans ? 0 : r.minY, width: clear, height: spans ? r.maxY : r.height)
-        danmaku.edge = spans ? r.minY : nil
-        danmaku.topInset = spans ? top : max(top - r.minY, 10)
-        danmaku.fades = clear < r.width - 1
-        // 面板打开后画面很窄，弹幕只会挡住它
-        danmaku.alpha = r.width < 240 || isClean ? 0 : 1
+        // 横屏全屏：弹幕铺满整屏飞，不再只贴画面那一块
+        let landscape = bounds.width > bounds.height
+        if landscape {
+            danmaku.frame = bounds
+            danmaku.edge = nil
+            danmaku.topInset = top
+            danmaku.fades = false
+        } else {
+            danmaku.frame = CGRect(x: r.minX, y: spans ? 0 : r.minY, width: clear, height: spans ? r.maxY : r.height)
+            danmaku.edge = spans ? r.minY : nil
+            danmaku.topInset = spans ? top : max(top - r.minY, 10)
+            danmaku.fades = clear < r.width - 1
+        }
+        // 面板打开后画面很窄，弹幕只会挡住它；横屏清屏也留弹幕
+        danmaku.alpha = landscape ? 1 : (r.width < 240 || isClean ? 0 : 1)
         pauseMark.sizeToFit()
         pauseMark.center = CGPoint(x: dock > 0 && post?.isGallery == false ? r.midX : stage.midX, y: stage.midY)
     }
@@ -149,7 +158,7 @@ final class FeedCell: UICollectionViewCell {
     var isClean = false {
         didSet {
             guard isClean != oldValue else { return }
-            UIView.animate(withDuration: 0.2) { self.danmaku.alpha = self.isClean || self.card.frame.width < 240 ? 0 : 1 }
+            UIView.animate(withDuration: 0.2) { self.danmaku.alpha = self.bounds.width > self.bounds.height ? 1 : (self.isClean || self.card.frame.width < 240 ? 0 : 1) }
             if !isClean { unzoom() }
         }
     }

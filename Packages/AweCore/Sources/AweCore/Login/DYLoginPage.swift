@@ -96,9 +96,9 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         else { Task { await confirmLogin() } }
     }
 
-    func sendCode(phone: String) {
+    func sendCode(phone: String, dial: String = "+86") {
         message = nil
-        run(Self.js(fillPhone: phone) + #"""
+        run(Self.js(fillPhone: phone, dial: dial) + #"""
         const send = find(/获取验证码|重新发送/);
         if (!send) return 'no-send';
         const r = send.getBoundingClientRect();
@@ -107,7 +107,7 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         """#, tag: "send")
     }
 
-    func login(phone: String, code: String) {
+    func login(phone: String, code: String, dial: String = "+86") {
         message = nil
         // 网页已经跳走（多半已登录）：不再往登录页塞点击，直接核对登录态
         guard ready else {
@@ -116,7 +116,7 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
             return
         }
         busy = true
-        run(Self.js(fillPhone: phone) + #"""
+        run(Self.js(fillPhone: phone, dial: dial) + #"""
         const ci = [...document.querySelectorAll('input')].find(i => /验证码/.test(i.placeholder || ''));
         if (!ci) return 'no-code-input';
         set(ci, "\#(code)");
@@ -345,10 +345,20 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
 
     """#
 
-    private static func js(fillPhone phone: String) -> String {
+    private static func js(fillPhone phone: String, dial: String = "+86") -> String {
         base + """
         { const t = find(/^验证码登录$/); if (t) t.click(); }
         await new Promise(r => setTimeout(r, 200));
+        // 非 +86：在官方页选区号。点开区号入口，再点含目标区号的选项；找不到就继续填号
+        if ('\(dial)' !== '+86') {
+          const entry = [...document.querySelectorAll('span,div,a,p,button')].find(e => e.childElementCount === 0 && vis(e) && /^\+\d+$/.test((e.innerText || '').trim()));
+          if (entry && (entry.innerText || '').trim() !== '\(dial)') {
+            entry.click();
+            await new Promise(r => setTimeout(r, 500));
+            const opt = [...document.querySelectorAll('span,div,a,p,button,li')].find(e => vis(e) && (e.innerText || '').includes('\(dial)'));
+            if (opt) { opt.click(); await new Promise(r => setTimeout(r, 400)); }
+          }
+        }
         const pi = [...document.querySelectorAll('input')].find(i => /手机号/.test(i.placeholder || ''));
         if (!pi) return 'no-phone-input';
         if (pi.value.replace(/\\s/g, '') !== '\(phone)') { set(pi, '\(phone)'); await new Promise(r => setTimeout(r, 300)); }

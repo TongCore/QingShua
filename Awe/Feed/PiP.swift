@@ -15,6 +15,17 @@ final class PiP: NSObject, @MainActor AVPictureInPictureControllerDelegate {
 
     /// 跟着现在这条的画面。nil 是不用小窗
     func follow(_ new: AVPlayerLayer?) {
+        // 小窗开着时换下一条：画面层换了就换控制器接上，不关小窗
+        if isOpen, let new, new !== layer {
+            let old = controller
+            controller = AVPictureInPictureController(playerLayer: new)
+            controller?.delegate = self
+            controller?.canStartPictureInPictureAutomaticallyFromInline = true
+            layer = new
+            old?.delegate = nil
+            if controller?.isPictureInPictureActive == false { controller?.startPictureInPicture() }
+            return
+        }
         guard !isOpen, new !== layer || (new != nil) != (controller != nil) else { return }
         controller?.canStartPictureInPictureAutomaticallyFromInline = false
         controller?.delegate = nil

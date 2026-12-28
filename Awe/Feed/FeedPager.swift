@@ -39,6 +39,7 @@ struct FeedPager: UIViewControllerRepresentable {
         vc.follow(isFront: isFront, scene: scene)
         vc.scrolls = isScrollEnabled
         vc.setSafe(safe, systemRight: systemRight, obstruction: obstruction, dock: dock, closesOnTap: closesOnTap)
+        vc.installAutoplay()
     }
 
     static func dismantleUIViewController(_ vc: FeedPagerController, coordinator: ()) { vc.model.isShown = false; vc.model.pool.stop() }
@@ -187,7 +188,32 @@ final class FeedPagerController: UIViewController, UICollectionViewDelegate {
             self.cells.object(forKey: id as NSString)?.setPaused(on)
         }
         model.onStep = { [weak self] by in self?.step(by) }
+        installAutoplay()
         apply(reset: true)
+    }
+
+    /// 自动连播：播完翻下一条；画中画/后台也接下一条。听模式会改 onFinish，回来时重装
+    func installAutoplay() {
+        guard !model.pool.listens else { return }
+        model.pool.onFinish = { [weak self] in
+            guard let self, UserDefaults.standard.object(forKey: "autoplay.next") as? Bool ?? true,
+                  self.model.current?.live == nil else { return false }
+            let i = self.model.index + 1
+            guard self.model.posts.indices.contains(i) else {
+                Task { await self.model.loadMore() }
+                return false
+            }
+            if self.pip.isOpen || self.scene == .background {
+                self.model.moved(to: i)
+                self.jump(to: i)
+                self.attach(self.model.posts[i].id)
+                self.settle()
+                self.aimPiP()
+            } else {
+                self.step(1)
+            }
+            return true
+        }
     }
 
     private func apply(reset: Bool) {

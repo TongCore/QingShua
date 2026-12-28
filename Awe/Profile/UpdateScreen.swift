@@ -39,7 +39,12 @@ struct UpdateScreen: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(release.version).font(.largeTitle.bold()).monospacedDigit()
                 if let date = release.date { Text(date.formatted(date: .long, time: .omitted)).font(.subheadline).foregroundStyle(.secondary) }
-                VStack(alignment: .leading, spacing: 8) { ForEach(Array(lines.enumerated()), id: \.offset) { _, l in line(l) } }.padding(.top, 14)
+                if lines.isEmpty {
+                    Text("暂无更新说明，点下面去更新。").foregroundStyle(.secondary).padding(.top, 14)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) { ForEach(Array(lines.enumerated()), id: \.offset) { _, l in line(l) } }.padding(.top, 14)
+                }
+                Text("当前版本 \(Updater.current)").font(.footnote).foregroundStyle(.tertiary).padding(.top, 18)
             }
             .frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity)
             .padding(.horizontal, 20).padding(.vertical, 12)

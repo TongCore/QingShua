@@ -21,6 +21,8 @@ struct WatchScreen: View {
     @State private var writes = false
     /// 按住倍速时滑到了锁定的位置
     @State private var locksSpeed = false
+    @State private var showsWheel = false
+    @State private var wheelStep = 0
     /// 文案展开了，和它能点的范围
     @State private var readsAll = false
     @State private var captionHit = CGRect.zero
@@ -146,7 +148,13 @@ struct WatchScreen: View {
                 }
               }
               .animation(.smooth(duration: 0.2), value: model.pool.boost == nil)
-              .gesture(SpeedHold(pool: model.pool, locks: $locksSpeed) {
+              .gesture(SpeedHold(pool: model.pool, locks: $locksSpeed, wheel: $showsWheel, wheelStep: $wheelStep, onWheelEnd: { step in
+                  guard let post = model.current else { return }
+                  let qs: [Quality] = [.auto] + post.qualities
+                  let base = qs.firstIndex(of: model.pool.clock.pendingQuality ?? model.pool.clock.quality) ?? 0
+                  let i = min(max(base + step, 0), qs.count - 1)
+                  if qs.indices.contains(i) { model.pool.setQuality(qs[i]) }
+              }) {
                   model.current.map { !$0.isGallery && $0.live == nil } == true && !writes
               })
               if let fold, let post = model.current {
@@ -166,6 +174,19 @@ struct WatchScreen: View {
               if isMain {
                   StreamFlash(stream: router.stream, isSwiping: isSwiping)
                       .position(x: (width - safe.trailing + safe.leading) / 2, y: press.barY)
+                  // 顶部频道栏：直播/同城/关注/推荐，点选切换，左右滑也行
+                  if !isClean, sheetHeight <= 40, !writes {
+                      StreamTabs()
+                          .padding(.horizontal, 16).padding(.vertical, 2)
+                          .glassEffect(.regular.tint(.black.opacity(0.15)), in: .capsule)
+                          .position(x: (width - safe.trailing + safe.leading) / 2, y: safe.top + 30)
+                          .transition(.opacity)
+                  }
+              }
+              if showsWheel, let post = model.current {
+                  QualityWheel(qualities: [.auto] + post.qualities, current: model.pool.clock.pendingQuality ?? model.pool.clock.quality, step: wheelStep)
+                      .position(x: width / 2, y: full / 2)
+                      .transition(.scale(scale: 0.8).combined(with: .opacity))
               }
               if !hasStrip, !isClean {
                   // 胶囊旁边放得下就和它齐平，放不下就在它上面；桌面那样立着时在上半屏的画面角上

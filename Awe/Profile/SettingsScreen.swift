@@ -9,6 +9,7 @@ struct SettingsScreen: View {
     @State private var cellular = QualityPreference[cellular: true]
     @State private var cache: Int?
     @AppStorage(Appearance.key) private var appearance = 0
+    @AppStorage("autoplay.next") private var autoplayNext = true
 
     var body: some View {
         Form {
@@ -17,6 +18,7 @@ struct SettingsScreen: View {
                     Picker("外观", selection: $appearance) { ForEach(Appearance.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) } }
                     NavigationLink("频道") { StreamSettings().page(.grouped) }
                     Toggle("隐藏消息未读角标", isOn: Bindable(router).hidesBadge).tint(.green)
+                    Toggle("自动连播下一条", isOn: $autoplayNext).tint(.green)
                 }
                 Section("清晰度") {
                     picker("Wi-Fi", $wifi) { QualityPreference[cellular: false] = $0 }
@@ -125,7 +127,8 @@ struct GuideScreen: View {
                 ])
                 group("刷视频", [
                     "推荐、关注、同城、直播左右滑切换，频道顺序和开关在设置里改。",
-                    "长按加速、倍速播放、清晰度选档都在播放页工具里。",
+                    "长按加速，往上滑出清晰度轮盘左右选档，松手切换；清晰度也能在播放页工具里选。",
+                    "自动连播：播完自动下一条，画中画里也会接下一条，设置里可关。",
                     "保存到相册：视频和图片都可以存。",
                     "不感兴趣：长按或工具里点，之后少推这类。",
                 ])
