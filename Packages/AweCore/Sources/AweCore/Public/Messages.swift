@@ -172,6 +172,10 @@ public final class Inbox {
         }
     }
 
+    public func shareBlocksRetry(_ post: Post, to c: Conversation) -> Bool {
+        DYSharePage.blocksRetry(post.raw.webURL, recipient: c.recipient)
+    }
+
     /// 分享预热：好友列表、官方聊天页和分享页提前备好，视频页直接发不用切页面
     public func prewarmShare(_ post: Post) {
         Task { await refresh(minInterval: 60) }

@@ -15,14 +15,14 @@ enum DYChatPage {
         case unconfirmed
     }
 
-    private static let page = DYHiddenPage(tag: "chat", idleSeconds: 60)
+    private static let page = DYHiddenPage(tag: "chat", idleSeconds: 300)
     private static let url = URL(string: "https://www.douyin.com/chat")!
     private static var queue: Task<Void, Never>?
 
     static var loadedWeb: WKWebView? { page.web.flatMap { $0.url?.host == "www.douyin.com" ? $0 : nil } }
 
     /// 点进输入框时先开着，按发送时就不用等网页
-    static func warm() { _ = page.open(url) }
+    static func warm() { _ = page.open(url); page.rest() }
     static func rest() { page.rest() }
     static func close() { page.close() }
 
@@ -96,7 +96,7 @@ enum DYChatPage {
 
     private static func ready(_ web: WKWebView) async -> Bool {
         let probe = "(document.querySelectorAll('[data-e2e=\"conversation-item\"]').length || window.conversationStore?.conversationMap?.size || (window.conversationStore ? -1 : 0))"
-        for i in 0..<240 {
+        for i in 0..<480 {
             if page.failed || page.web !== web { return false }
             if !web.isLoading, let n = (try? await web.evaluateJavaScript(probe)) as? NSNumber {
                 // -1：私信模块起来了但一条会话都没有，多等几秒确认不是还在加载
@@ -183,7 +183,7 @@ enum DYChatPage {
       try { await official.adapter.openConversation({uid, conversationType: 1, enterMethod: 'share_board'}); } catch (_) { return 'open-failed'; }
       const same = c => c && String(c.toParticipantUserId || '') === uid;
       for (let i = 0; i < 60 && !same(store?.curConversation); i++) await wait(80);
-      if (store && 'curConversation' in store && !same(store.curConversation)) return 'wrong-conversation';
+      if (!same(store?.curConversation)) return 'wrong-conversation';
     } else if (!switched) return 'not-in-list';
     // 分享只需要会话切过去，不需要输入框；发文字/图片才等输入框
     if (needEditor) {

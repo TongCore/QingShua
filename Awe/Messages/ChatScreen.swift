@@ -23,7 +23,7 @@ struct ChatScreen: View {
                 ForEach(Array(list.enumerated()), id: \.element.id) { i, m in
                     let before = i > 0 ? list[i - 1] : nil
                     let breaks = before.map { m.date.timeIntervalSince($0.date) > 300 } ?? true
-                    if breaks { Text(m.date.moment).font(.caption).foregroundStyle(.secondary).padding(.top, i == 0 ? 8 : 20).padding(.bottom, 10) }
+                    if breaks { Text(m.date.moment).font(.caption).monospacedDigit().fixedSize(horizontal: true, vertical: false).foregroundStyle(.secondary).padding(.top, i == 0 ? 8 : 20).padding(.bottom, 10) }
                     // 同一个人连着说的挨在一起
                     let follows = !breaks && before?.isMine == m.isMine && before?.sender == m.sender && before?.isSystem == false
                     row(m, showsSender: chat.conversation.isGroup && !m.isMine && !follows, leads: !follows)
