@@ -122,7 +122,7 @@ struct ChatScreen: View {
         case .failed:
             Button("重新发送", systemImage: "exclamationmark.circle.fill") { if Features.sendingEnabled { chat.retry(m) } else { router.say(Features.sendingNote) } }
                 .labelStyle(.iconOnly).foregroundStyle(.red).buttonStyle(.plain).frame(width: 32, height: 40)
-        case .unconfirmed: Text("未确认").font(.caption2).foregroundStyle(.secondary).padding(.bottom, 12)
+        case .unconfirmed: Text("可能已发送").font(.caption2).foregroundStyle(.secondary).padding(.bottom, 12)
         case .sent: EmptyView()
         }
     }

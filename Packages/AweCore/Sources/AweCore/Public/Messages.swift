@@ -343,6 +343,8 @@ public final class Chat {
     @ObservationIgnored private var loadingOlder = false
     @ObservationIgnored private var round = 0
     @ObservationIgnored private var images: [String: Data] = [:]
+    /// 本地占位 clientID → 内容指纹，连点同一条时去重
+    @ObservationIgnored private var sendFingerprints: [String: String] = [:]
     private var im: DYNativeIM { .shared }
     private var me: UInt64 { im.selfUID }
 
@@ -456,12 +458,13 @@ public final class Chat {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let content = (try? JSONSerialization.data(withJSONObject: ["aweType": 700, "text": text])).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        push(content, type: 7) { await DYChatPage.send(text, conversation: $0, peer: $1) }
+        push(content, type: 7, fingerprint: "text:" + text) { await DYChatPage.send(text, conversation: $0, peer: $1) }
     }
 
     /// data：JPEG
     public func send(image data: Data) {
-        let id = push("{}", type: Self.localImage) { await DYChatPage.send(image: data, conversation: $0, peer: $1) }
+        guard !data.isEmpty else { return }
+        let id = push("{}", type: Self.localImage, fingerprint: "image:\(data.count):\(data.hashValue)") { await DYChatPage.send(image: data, conversation: $0, peer: $1) }
         images[id] = data
     }
 
@@ -489,12 +492,29 @@ public final class Chat {
     private static let localImage = -7
 
     @discardableResult
-    private func push(_ content: String, type: Int, _ send: @escaping (String, String?) async -> DYChatPage.Outcome) -> String {
-        var m = DYIMMessage(serverID: 0, type: type, sender: max(me, 1), createdMS: UInt64(Date.now.timeIntervalSince1970 * 1000), content: content)
+    private func push(_ content: String, type: Int, fingerprint: String, _ send: @escaping (String, String?) async -> DYChatPage.Outcome) -> String {
+        let nowMS = UInt64(Date.now.timeIntervalSince1970 * 1000)
+        // 连点同一条：上一条还在发送中且在 3 秒内，直接用上一条，不再发第二遍
+        if let dup = raw.last(where: {
+            $0.serverID == 0 && $0.status == DYIMMessage.sending
+                && sendFingerprints[$0.clientID] == fingerprint
+                && nowMS >= $0.createdMS && nowMS - $0.createdMS < 3000
+        }) { return dup.clientID }
+        var m = DYIMMessage(serverID: 0, type: type, sender: max(me, 1), createdMS: nowMS, content: content)
         m.clientID = "local-" + UUID().uuidString
         m.status = DYIMMessage.sending
         raw.append(m)
+        sendFingerprints[m.clientID] = fingerprint
+        if sendFingerprints.count > 50 {
+            let alive = Set(raw.map(\.clientID))
+            sendFingerprints = sendFingerprints.filter { alive.contains($0.key) }
+        }
         rebuild()
+        // 会话 id 和对方 uid 都没有：肯定发不出去，直接标失败可重发，不走网页也不卡未确认
+        guard !conversation.id.isEmpty || !conversation.peerUID.isEmpty else {
+            mark(m.clientID, DYIMMessage.sendFailed)
+            return m.clientID
+        }
         let local = m.clientID, before = DYIMMessageBaseline(serverIDs: Set(raw.map(\.serverID)), clientIDs: Set(raw.map(\.clientID)))
         Task {
             let r = await send(conversation.id, conversation.peerUID.isEmpty ? nil : conversation.peerUID)
