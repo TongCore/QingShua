@@ -93,14 +93,37 @@ struct SettingsScreen: View {
 }
 
 struct LicensesScreen: View {
-    private let texts = ["NOTICE", "LICENSE"].map { Bundle.main.url(forResource: $0, withExtension: nil).flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "" }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) { ForEach(texts, id: \.self) { Text($0) } }
-                .font(.footnote).frame(maxWidth: .infinity, alignment: .leading).padding()
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("轻刷 · QingShua").font(.title2.bold())
+                    Text("轻刷基于 huami1314 的 Awe 修改，遵循 GNU 通用公共许可证第 3 版（GPL-3.0-only）。")
+                    Link("查看轻刷源码", destination: URL(string: "https://github.com/xiaotong123520/QingShua")!)
+                    Link("查看原项目 Awe", destination: URL(string: "https://github.com/huami1314/Awe")!)
+                }
+                Divider()
+                document("NOTICE", title: "版权与第三方声明")
+                Divider()
+                document("LICENSE", title: "GNU 通用公共许可证第 3 版（英文原文）")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
         }
         .navigationTitle("开源许可")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func document(_ name: String, title: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.headline)
+            if let url = Bundle.main.url(forResource: name, withExtension: nil),
+               let text = try? String(contentsOf: url, encoding: .utf8) {
+                Text(verbatim: text).font(.footnote).textSelection(.enabled)
+            } else {
+                Link("在 GitHub 查看原文", destination: URL(string: "https://github.com/xiaotong123520/QingShua/blob/main/\(name)")!)
+            }
+        }
     }
 }
 
