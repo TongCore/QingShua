@@ -27,6 +27,11 @@ enum DYChatPage {
     static func close() { page.close() }
 
     /// peer：还没有会话时，用对方的 uid 新开一条
+    /// 分享视频前先切到这条会话的对话框页面，分享必须在聊天页里完成
+    static func prepare(conversation id: String, peer: String?) async -> Outcome {
+        await exclusive { await run(id: id, peer: peer) { _, _ in .submitted } }
+    }
+
     static func send(_ text: String, conversation id: String, peer: String?) async -> Outcome {
         await exclusive {
             await run(id: id, peer: peer) { web, key in

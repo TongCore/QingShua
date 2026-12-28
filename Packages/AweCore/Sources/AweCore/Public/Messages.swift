@@ -172,9 +172,10 @@ public final class Inbox {
         }
     }
 
-    /// 分享预热：好友列表和官方分享页提前备好
+    /// 分享预热：好友列表、官方聊天页和分享页提前备好，视频页直接发不用切页面
     public func prewarmShare(_ post: Post) {
         Task { await refresh(minInterval: 60) }
+        DYChatPage.warm()
         DYSharePage.prewarm(post.raw.webURL)
     }
 
@@ -272,6 +273,16 @@ public final class Inbox {
             // 中途换了账号，剩下的不能用新账号发
             guard generation == AweClient.shared.generation else { sent(c, .needsLogin); continue }
             do {
+                // 视频页直接分享：先在隐藏的官方聊天页里切到这条会话（不用用户切页面），
+                // 不然分享框的联系人/会话没就绪会发不过去；切好再分享，以官方回执为准
+                let opened = await DYChatPage.prepare(conversation: c.id, peer: c.peerUID.isEmpty ? nil : c.peerUID)
+                switch opened {
+                case .submitted: break
+                case .notSent(let why):
+                    if why == "login-expired" { throw AweError.needsLogin }
+                    throw AweError.failed("分享失败，请稍后重试（\(why)）")
+                case .unconfirmed: throw AweError.failed("分享失败，请稍后重试")
+                }
                 try await DYSharePage.send(post.raw.webURL, to: c.recipient, note: note.trimmingCharacters(in: .whitespacesAndNewlines))
                 sent(c, nil)
             } catch {
