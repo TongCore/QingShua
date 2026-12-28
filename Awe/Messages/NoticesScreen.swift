@@ -33,7 +33,7 @@ struct NoticesScreen: View {
         }
         .task(id: "\(group)|\(client.generation)|\(client.session == .signedIn)") {
             guard client.session == .signedIn else { return }
-            router.unread = await client.unreadNotices()
+            await router.countNotices()
             let g = group
             list = Paged { try await AweClient.shared.notices(g, $0) }
             await list.loadMore()
