@@ -9,6 +9,6 @@ xcodebuild -project Awe.xcodeproj -scheme Awe -configuration Release -destinatio
   COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$PWD/build/cache" -quiet build
 rm -rf build/Payload build/QingShua.ipa
 mkdir build/Payload
-cp -R build/derived/Build/Products/Release-iphoneos/Awe.app build/Payload/
+cp -R build/derived/Build/Products/Release-iphoneos/QingShua.app build/Payload/
 (cd build && zip -qry QingShua.ipa Payload && rm -r Payload)
 echo "build/QingShua.ipa"
