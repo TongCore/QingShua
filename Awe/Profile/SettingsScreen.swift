@@ -51,7 +51,7 @@ struct SettingsScreen: View {
                     .disabled((cache ?? 0) == 0)
                 }
                 Section {
-                    Link(destination: URL(string: "https://github.com/xiaotong123520/QingShua/issues")!) {
+                    Link(destination: URL(string: "https://github.com/TongCore/QingShua/issues")!) {
                         HStack { Text("反馈"); Spacer(); Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
                     }
                     .foregroundStyle(.primary).accessibilityHint("在 GitHub 上打开")
@@ -120,7 +120,7 @@ struct LicensesScreen: View {
                let text = try? String(contentsOf: url, encoding: .utf8) {
                 Text(verbatim: text).font(.footnote).textSelection(.enabled)
             } else {
-                Link("在 GitHub 查看原文", destination: URL(string: "https://github.com/xiaotong123520/QingShua/blob/main/\(name)")!)
+                Link("在 GitHub 查看原文", destination: URL(string: "https://github.com/TongCore/QingShua/blob/main/\(name)")!)
             }
         }
     }
