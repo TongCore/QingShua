@@ -238,7 +238,7 @@ final class DYStreamEntry: @unchecked Sendable {
     var inflight: [Range<Int64>] = []
     var fedEnd: Int64?
     /// 第一次拿文件大小（多个请求同时来只发一次）
-    var infoTask: Task<Void, Error>?
+    var infoWaiters: [CheckedContinuation<Void, Error>] = []
     let lock = NSLock()
 
     init(key: String, item: DYAweme, sources: [URL]) {
@@ -1117,17 +1117,71 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
 
     /// 拿文件总大小（第一次）：取开头 probeBytes，顺便存下来；同时来的请求共用一次
     private func ensureInfo(_ e: DYStreamEntry) async throws {
-        e.lock.lock()
-        if e.total != nil { e.lock.unlock(); return }
-        let t: Task<Void, Error>
-        if let running = e.infoTask { t = running } else {
-            t = Task { try await self.download(e, 0..<DYStreamPlan.probeBytes, sink: nil) }
-            e.infoTask = t
+        try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, Error>) in
+            e.lock.lock()
+            if e.total != nil { e.lock.unlock(); waiter.resume(); return }
+            e.infoWaiters.append(waiter)
+            guard e.infoWaiters.count == 1 else { e.lock.unlock(); return }
+            let probe = Int64(0)..<DYStreamPlan.probeBytes
+            e.inflight.append(probe)
+            e.lock.unlock()
+            Task {
+                let result: Result<Void, Error>
+                do {
+                    try await self.download(e, probe, sink: nil)
+                    result = .success(())
+                } catch { result = .failure(error) }
+                e.lock.lock()
+                e.inflight.removeAll { $0 == probe }
+                let pending = e.infoWaiters
+                e.infoWaiters.removeAll()
+                e.lock.unlock()
+                for w in pending { w.resume(with: result) }
+            }
         }
-        e.lock.unlock()
-        do { try await t.value } catch {
-            e.lock.lock(); if e.infoTask == t { e.infoTask = nil }; e.lock.unlock()
-            throw error
+    }
+
+    // 只在自动画质首次探测慢时尝试一个备用地址。只让胜出的连接写缓存。
+    private func startProbe(_ request: URLRequest, alternate: URL, id: String,
+                            priority: Float) async -> DYChunkStream {
+        let primary = DYChunkStream(session: session, request: request, priority: priority)
+        track(primary, id: id)
+        return await withTaskGroup(of: DYChunkStream?.self) { group in
+            group.addTask {
+                _ = try? await primary.response()
+                return primary
+            }
+            group.addTask {
+                do { try await Task.sleep(for: .milliseconds(1500)) } catch { return nil }
+                guard DYStreamStore.shared.isCurrent(id), !Task.isCancelled else { return nil }
+                var backup = request
+                backup.url = alternate
+                let stream = DYChunkStream(session: self.session, request: backup, priority: 1)
+                self.track(stream, id: id)
+                guard let http = (try? await stream.response()) as? HTTPURLResponse,
+                      http.statusCode == 206,
+                      let range = http.value(forHTTPHeaderField: "Content-Range"),
+                      range.hasPrefix("bytes 0-"), let size = range.split(separator: "/").last,
+                      let total = Int64(size), total > 0 else {
+                    stream.cancel()
+                    self.untrack(ObjectIdentifier(stream))
+                    return nil
+                }
+                return stream
+            }
+            var winner: DYChunkStream?
+            for await candidate in group {
+                guard let candidate else { continue }
+                if winner == nil {
+                    winner = candidate
+                    group.cancelAll()
+                    DYLiveModel.log("DDPROBE \(id.suffix(6)) backup=\(candidate !== primary)")
+                } else {
+                    candidate.cancel()
+                    self.untrack(ObjectIdentifier(candidate))
+                }
+            }
+            return winner ?? primary
         }
     }
 
@@ -1170,7 +1224,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
         if e.source != nil { candidates += e.sources.filter { !candidates.contains($0) } }
         let knownTotal = e.total
         e.lock.unlock()
-        for target in candidates {
+        for (index, target) in candidates.enumerated() {
             try Task.checkCancellation()
             var delivered = false
             var r = URLRequest(url: target)
@@ -1179,7 +1233,15 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
             do {
                 // 按块收（URLSession 每次给几十 KB），不再逐字节 `for try await b in bytes`：
                 // 逐字节一条 10MB 视频就是一千万次异步迭代，真机分析里是后台 CPU 第一大户（发烫原因之一）
-                let chunks = DYChunkStream(session: session, request: r, priority: level)
+                let chunks: DYChunkStream
+                if index == 0, knownTotal == nil, range.lowerBound == 0, e.key == e.id,
+                   candidates.count > 1 {
+                    chunks = await startProbe(r, alternate: candidates[1], id: e.id, priority: level)
+                } else {
+                    chunks = DYChunkStream(session: session, request: r, priority: level)
+                    track(chunks, id: e.id)
+                }
+                let origin = chunks.originalURL ?? target
                 // 握手占比：每段网络请求是否复用连接、DNS/建连/TLS 各花多少（只记当前条）
                 chunks.onMetrics = { m in
                     guard DYStreamStore.shared.isCurrent(e.id), let t = m.transactionMetrics.last else { return }
@@ -1189,7 +1251,6 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                     DYLiveModel.log("DDSTREAMCONN \(e.id.suffix(6)) at=\(range.lowerBound / 1024)KB reused=\(t.isReusedConnection) dns=\(ms(t.domainLookupStartDate, t.domainLookupEndDate)) connect=\(ms(t.connectStartDate, t.connectEndDate)) tls=\(ms(t.secureConnectionStartDate, t.secureConnectionEndDate)) ttfb=\(ms(t.requestStartDate, t.responseStartDate)) proto=\(t.networkProtocolName ?? "-") host=\(t.request.url?.host ?? "-")")
                 }
                 let cid = ObjectIdentifier(chunks)
-                track(chunks, id: e.id)
                 defer { chunks.cancel(); untrack(cid) }
                 let netT0 = Date()
                 let resp = try await chunks.response()
@@ -1221,9 +1282,13 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                 }
                 e.lock.lock()
                 if e.total == nil { e.total = total }
-                if e.source == nil { e.source = target }
-                if let final = http.url, final != target { e.resolved = final }
+                if e.source == nil { e.source = origin }
+                if let final = http.url, final != origin { e.resolved = final }
+                // 文件大小到手即唤醒播放器，serve 按已写入区间读，未到的部分由 inflight 去重。
+                let ready = http.statusCode == 206 && e.total != nil ? e.infoWaiters : []
+                if !ready.isEmpty { e.infoWaiters.removeAll(); delivered = true }
                 e.lock.unlock()
+                for waiter in ready { waiter.resume() }
                 // 200 = 服务器不认 Range，回来的是整条：从 0 写，不直接喂（serve 循环会从本地读）
                 var offset = http.statusCode == 206 ? range.lowerBound : 0
                 let feed = http.statusCode == 206 ? sink : nil
@@ -1287,6 +1352,7 @@ final class DYChunkStream: NSObject, URLSessionDataDelegate, @unchecked Sendable
     private let cont: AsyncThrowingStream<Data, Error>.Continuation
     private var task: URLSessionDataTask?
     private let lock = NSLock()
+    var originalURL: URL? { task?.originalRequest?.url }
     private var respCont: CheckedContinuation<URLResponse, Error>?
     private var gotResponse: URLResponse?
     private var failed: Error?
@@ -1351,7 +1417,7 @@ final class DYChunkStream: NSObject, URLSessionDataDelegate, @unchecked Sendable
         let k = respCont; respCont = nil
         var error = error
         if revived { error = URLError(.networkConnectionLost, userInfo: ["dd.revive": true]) }
-        if let error { failed = error }
+        if let error { failed = error } else if gotResponse == nil { failed = URLError(.badServerResponse) }
         lock.unlock()
         if let error {
             k?.resume(throwing: error)
