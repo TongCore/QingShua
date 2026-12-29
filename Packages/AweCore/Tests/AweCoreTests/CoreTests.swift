@@ -63,3 +63,16 @@ struct StreamRecoveryTests {
     message.status = 0
     #expect(matches(peer: nil))
 }
+
+@Test func forwardCardFormats() {
+    func matches(_ content: String) -> Bool {
+        let message = DYIMMessage(serverID: 42, type: 7, sender: 1, createdMS: 100, content: content)
+        return message.confirmsForward(work: "123", since: 99, me: 1, peer: 2, previous: "")
+    }
+    #expect(matches(#"{"aweType":"800","item_id":123,"text":""}"#))
+    #expect(matches(#"{"aweType":801,"itemId":"123","text":"视频"}"#))
+    #expect(matches(#"{"itemId":"123","content_title":"视频","cover_url":{}}"#))
+    #expect(!matches(#"{"aweType":10500,"itemId":"123","content_title":"评论","cover_url":{}}"#))
+    #expect(!matches(#"{"aweType":800,"itemId":"123","item_id":"321"}"#))
+    #expect(!matches(#"{"text":"123","itemId":"123"}"#))
+}

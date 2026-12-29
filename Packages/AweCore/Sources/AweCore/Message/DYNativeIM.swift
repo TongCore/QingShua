@@ -171,10 +171,25 @@ struct DYIMMessage: Equatable, Identifiable {
         guard me > 0, sender == me, serverID > 0, id != previous, createdMS >= since,
               status == 0, !isSystem, !work.isEmpty, visible(to: me) else { return false }
         if let peer, peer == 0 || !visible(to: peer) { return false }
-        guard let kind = (json["aweType"] as? NSNumber)?.intValue,
-              [800, 801, 802, 803, 11054, 11055].contains(kind),
-              case let .video(itemID, _, _, _, _, _) = body else { return false }
-        return itemID == work
+        return forwardedVideoID == work
+    }
+
+    var forwardedVideoID: String? {
+        let fields = json
+        let kind = (fields["aweType"] as? NSNumber)?.intValue ?? (fields["aweType"] as? String).flatMap { Int($0) }
+        guard kind != 10500, fields["comment_id"] == nil, fields["commentId"] == nil,
+              fields["comment_user_name"] == nil, fields["room_id"] == nil else { return nil }
+        // 消息展示会把带 text 的 type 7 优先解析成文字；核验直接取视频卡片字段。
+        if let kind, [800, 801, 802, 803, 11054, 11055].contains(kind) {
+            let ids = ["itemId", "item_id"].compactMap { key -> String? in
+                fields[key] as? String ?? (fields[key] as? NSNumber)?.stringValue
+            }.filter { !$0.isEmpty }
+            return Set(ids).count == 1 ? ids.first : nil
+        }
+        // 兼容聊天界面已识别的其他视频卡片，排除只有作品链接的普通消息。
+        guard fields["content_title"] != nil, fields["cover_url"] != nil,
+              case let .video(itemID, _, _, _, _, _) = body else { return nil }
+        return itemID
     }
 
     var body: Body {

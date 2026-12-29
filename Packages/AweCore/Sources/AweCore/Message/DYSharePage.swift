@@ -126,27 +126,37 @@ enum DYSharePage {
         let generation = AweClient.shared.generation
         let since = UInt64(t0.timeIntervalSince1970 * 1000)
         // 不阻塞快速回执。附言仍需官方回调，视频存在不能证明附言成功。
+        var historyMatched = false
         let verification = Task { @MainActor [web] in
             guard note.isEmpty else { return }
             let im = DYNativeIM.shared
-            for delay in [6, 8, 9] {
+            for (attempt, delay) in [6, 8, 9].enumerated() {
+                let prefix = "DDFORWARD verify=\(attempt + 1)"
                 do { try await Task.sleep(for: .seconds(delay)) } catch { return }
                 guard !Task.isCancelled, page.web === web, generation == AweClient.shared.generation else { return }
                 guard let c = try? await im.conversation(conversation.id), c.id == conversation.id,
                       !Task.isCancelled, generation == AweClient.shared.generation,
-                      (c.type == 2) == conversation.isGroup else { continue }
+                      (c.type == 2) == conversation.isGroup else { DYLiveModel.log(prefix + " conversation-unavailable"); continue }
                 let peer: UInt64? = conversation.isGroup ? nil : (UInt64(conversation.peerUID) ?? 0)
-                if let peer, peer == 0 || (c.peerUID > 0 && c.peerUID != peer) { return }
-                guard let rows = try? await im.recentMessages(c, limit: 15) else { continue }
+                if let peer, peer == 0 || (c.peerUID > 0 && c.peerUID != peer) { DYLiveModel.log(prefix + " peer-mismatch"); return }
+                guard let rows = try? await im.recentMessages(c, limit: 15) else { DYLiveModel.log(prefix + " query-failed"); continue }
                 guard !Task.isCancelled, page.web === web, generation == AweClient.shared.generation else { return }
-                guard rows.contains(where: { $0.confirmsForward(work: work, since: since, me: im.selfUID,
-                                                               peer: peer, previous: conversation.lastID) }) else { continue }
-                _ = try? await web.callAsyncJavaScript("return window.__ddNativeForward?.confirmHistory(token);",
-                                                       arguments: ["token": token], contentWorld: .page)
+                let me = im.selfUID
+                guard rows.contains(where: { $0.confirmsForward(work: work, since: since, me: me,
+                                                               peer: peer, previous: conversation.lastID) }) else {
+                    let mine = rows.filter { me > 0 && $0.sender == me }
+                    let fresh = mine.filter { $0.createdMS >= since && $0.id != conversation.lastID }
+                    let cards = fresh.compactMap(\.forwardedVideoID)
+                    DYLiveModel.log(prefix + " rows=\(rows.count) knownSelf=\(me > 0) mine=\(mine.count) fresh=\(fresh.count) cards=\(cards.count) sameWork=\(cards.contains(work))")
+                    continue
+                }
+                historyMatched = true
+                let accepted = try? await web.callAsyncJavaScript("return window.__ddNativeForward?.confirmHistory(token);",
+                                                                  arguments: ["token": token], contentWorld: .page) as? Bool
+                DYLiveModel.log(prefix + " matched bridge=\(accepted == true)")
                 return
             }
         }
-        defer { verification.cancel() }
         var source = "bridge"
         var state = "unconfirmed"
         if let raw = try? await web.callAsyncJavaScript("return JSON.stringify(await window.__ddNativeForward.send(expected, recipient, note, token));",
@@ -154,13 +164,20 @@ enum DYSharePage {
            let o = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: String] {
             DYLiveModel.log("DDFORWARD lookup_ms=\(o["lookup_ms"] ?? "-") video_ms=\(o["elapsed_ms"] ?? "-") note_ms=\(o["note_ms"] ?? "-")")
             source = o["source"] ?? "unknown"
-            state = o["state"] == "sent" && source != "callback" && !(source == "history" && note.isEmpty) ? "unconfirmed" : o["state"] ?? "unconfirmed"
+            state = o["state"] == "sent" && source != "callback" && !(source == "history" && historyMatched && note.isEmpty && generation == AweClient.shared.generation) ? "unconfirmed" : o["state"] ?? "unconfirmed"
+        }
+        verification.cancel()
+        // 网页未接收核验结果时保留原生证据。明确拒绝、附言和切换账号均不覆盖。
+        if state == "unconfirmed", historyMatched, note.isEmpty, generation == AweClient.shared.generation,
+           !Task.isCancelled {
+            state = "sent"
+            source = "native-history"
         }
         // 分享框发完和网页发私信一样会换 sessionid，作废原生 cookie，免得接着轮询用旧的被判 session 异常
         DYNativeCookies.invalidate()
         DYLiveModel.log("DDFORWARD send=\(state) source=\(source) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
         if ["unconfirmed", "note-rejected", "note-unconfirmed"].contains(state) { unconfirmed.insert(once) }
-        if source == "timeout", page.web === web { page.close() }
+        if (source == "timeout" || source == "native-history"), page.web === web { page.close() }
         switch state {
         case "sent": return
         case "note-unavailable": throw AweError.failed("暂时无法附带留言")
