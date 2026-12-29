@@ -26,7 +26,7 @@
 
 ## 安装
 
-[Releases](https://github.com/xiaotong123520/QingShua/releases/latest) 下载 `Awe.ipa`，用自己的证书签名安装，需要 iOS 26 以上。有新版本时应用内会提醒。
+[Releases](https://github.com/xiaotong123520/QingShua/releases/latest) 下载 `QingShua.ipa`，用自己的证书签名安装，需要 iOS 26 以上。有新版本时应用内会提醒。
 
 ## 编译
 
@@ -34,7 +34,7 @@
 
 ```sh
 brew install xcodegen
-scripts/build-ipa.sh      # 产物是未签名的 build/Awe.ipa
+scripts/build-ipa.sh      # 产物是未签名的 build/QingShua.ipa
 ```
 
 ## 反馈

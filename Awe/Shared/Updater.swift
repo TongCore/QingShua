@@ -61,7 +61,7 @@ final class Updater {
                        date: entry.firstMatch(of: /<updated>([^<]+)</).flatMap { try? Date(String($0.1), strategy: .iso8601) },
                        page: URL(string: Self.site + "/releases/tag/" + tag)!,
                        // 名字是 CI 定死的，那一页没打开也知道地址
-                       package: URL(string: path.map { "https://github.com" + $0 } ?? Self.site + "/releases/download/\(tag)/Awe.ipa"),
+                       package: URL(string: path.map { "https://github.com" + $0 } ?? Self.site + "/releases/download/\(tag)/QingShua.ipa"),
                        sha256: path == nil ? nil : list.firstMatch(of: /sha256:([0-9a-f]{64})/).map { String($0.1) })
     }
 
@@ -94,7 +94,7 @@ final class Updater {
     static func lcsign(_ r: Release) -> URL? {
         guard let package = r.package, UIApplication.shared.canOpenURL(URL(string: "loadcontroller://import")!) else { return nil }
         var c = URLComponents(string: "loadcontroller://import")!
-        c.queryItems = [.init(name: "url", value: package.absoluteString), .init(name: "name", value: "Awe_\(r.version).ipa")] + (r.sha256.map { [.init(name: "sha256", value: $0)] } ?? [])
+        c.queryItems = [.init(name: "url", value: package.absoluteString), .init(name: "name", value: "轻刷_\(r.version).ipa")] + (r.sha256.map { [.init(name: "sha256", value: $0)] } ?? [])
         return c.url
     }
 
