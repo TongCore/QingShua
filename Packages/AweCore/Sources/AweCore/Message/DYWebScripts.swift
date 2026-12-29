@@ -379,9 +379,9 @@ enum DYWebScripts {
       const result = state => JSON.stringify({state});
       if (location.hostname !== 'www.douyin.com' || !/^\/(video|note)\/\d+\/?$/.test(location.pathname)) return result('wrong-page');
       const entry = document.querySelector('[data-e2e="video-share-icon-container"]') || document.querySelector('[data-e2e="video-player-share"]');
-      if (!entry) return result('no-entry');
-      let panel = document.querySelector('[data-e2e="video-share-container"]');
+      const panel = document.querySelector('[data-e2e="video-share-container"]');
       if (!panel || !panel.textContent.trim()) {
+        if (!entry) return result('no-entry');
         for (let node = entry, depth = 0; node && depth < 5; node = node.parentElement, depth++) {
           const key = Object.keys(node).find(k => k.startsWith('__reactProps'));
           const hover = key && node[key] && node[key].onMouseEnter;

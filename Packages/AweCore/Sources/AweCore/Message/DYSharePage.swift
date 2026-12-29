@@ -115,7 +115,20 @@ enum DYSharePage {
                 defer { useFullPage = false }
                 guard let fresh = open(url) else { throw AweError.failed("无法重新打开官方作品页") }
                 web = fresh
-                try await ready(web, url: url, work: work, recipient: recipient)
+                do {
+                    try await ready(web, url: url, work: work, recipient: recipient,
+                                    retryMissingEntry: tunnelMode && stale.missingEntry)
+                } catch is MissingEntry {
+                    // 完整页也没有入口时，把剩余等待时间留给精简页。尚未调用 send。
+                    try Task.checkCancellation()
+                    guard page.web === web else { throw AweError.failed("分享页已关闭") }
+                    DYLiveModel.log("DDFORWARD recover=no-entry-full retry=lean")
+                    page.close()
+                    useFullPage = false
+                    guard let retry = open(url) else { throw AweError.failed("无法重新打开官方作品页") }
+                    web = retry
+                    try await ready(web, url: url, work: work, recipient: recipient, finalAttempt: true)
+                }
             }
         }
         guard page.web === web else { throw AweError.failed("分享页已关闭") }
@@ -193,7 +206,8 @@ enum DYSharePage {
         }
     }
 
-    private struct StalePanel: Error { let skipChat: Bool }
+    private struct StalePanel: Error { let skipChat: Bool; let missingEntry: Bool }
+    private struct MissingEntry: Error {}
 
     private static let reasons = [
         "no-entry": "作品页未找到分享入口",
@@ -208,14 +222,15 @@ enum DYSharePage {
     ]
 
     /// 等分享框里的联系人出来
-    private static func ready(_ web: WKWebView, url: URL, work: String, recipient: String = "", refreshStale: Bool = false) async throws {
+    private static func ready(_ web: WKWebView, url: URL, work: String, recipient: String = "", refreshStale: Bool = false,
+                              retryMissingEntry: Bool = false, finalAttempt: Bool = false) async throws {
         var asked = false
         var lastState = "作品页未就绪"
         var staleSince: Date?
         var previous = ""
         let started = Date()
         var round = 0
-        while Date().timeIntervalSince(started) < 40 {
+        while Date().timeIntervalSince(started) < (finalAttempt ? 15 : 40) {
             round += 1
             try Task.checkCancellation()
             if page.failed || page.web !== web { throw AweError.failed("分享失败：网络连接失败") }
@@ -240,7 +255,7 @@ enum DYSharePage {
                     previous = state
                     if !recipient.isEmpty { DYLiveModel.log("DDFORWARD panel_state=\(state) round=\(round)") }
                 }
-                // 弱网下作品页可能一直没有入口。仅在提交前允许重建一次。
+                // 弱网下作品页可能一直没有入口。仅在提交前允许重建。
                 let noEntry = state == "no-entry" && !recipient.isEmpty
                 let stuck = !recipient.isEmpty && ["loading", "no-entry", "no-confirm", "no-store", "no-list", "bridge"].contains(state)
                 let stale = stuck || ["missing-recipient", "empty", "wrong-work"].contains(state)
@@ -249,9 +264,10 @@ enum DYSharePage {
                     let duration = Date().timeIntervalSince(staleSince)
                     if refreshStale && duration >= (stuck ? 10 : 1.5) {
                         DYLiveModel.log("DDFORWARD recover=\(state)")
-                        throw StalePanel(skipChat: stuck || state == "wrong-work")
+                        throw StalePanel(skipChat: stuck || state == "wrong-work", missingEntry: noEntry)
                     }
-                    if duration >= (noEntry ? 20 : 12) { break }
+                    if retryMissingEntry && noEntry && duration >= 9 { throw MissingEntry() }
+                    if duration >= (noEntry ? (finalAttempt ? 11 : 20) : 12) { break }
                 }
                 if !recipient.isEmpty, round % 10 == 9, !asked, await page.isCaptcha() {
                     asked = true
