@@ -273,7 +273,13 @@ enum DYWebScripts {
       }
       let peopleBaseline = new Map(), peopleHasBaseline = false, peopleSequence = 0, peoplePending = null;
       const peopleNonce = Date.now() + '-' + Math.random();
+      let pendingVideo = null;
       window.__ddNativeForward = {
+        confirmHistory(token) {
+          if (!pendingVideo || pendingVideo.token !== token) return false;
+          pendingVideo.finish('sent', 'history');
+          return true;
+        },
         status(expected, recipient) {
           const snapshot = inspect(expected);
           if (snapshot.state !== 'ready' || !recipient) return snapshot.state;
@@ -301,7 +307,7 @@ enum DYWebScripts {
           peopleBaseline = peoplePending.rows; peopleHasBaseline = true; peoplePending = null;
           return true;
         },
-        async send(expected, recipient, note = '') {
+        async send(expected, recipient, note = '', token = '') {
           const lookupStart = Date.now();
           let snapshot = inspect(expected), user = null;
           for (let attempt = 0; attempt < 40; attempt++) {
@@ -328,10 +334,12 @@ enum DYWebScripts {
             const finish = (state, source) => {
               if (complete) return;
               complete = true; clearTimeout(timer);
+              if (pendingVideo?.finish === finish) pendingVideo = null;
               resolve({state, source, lookup_ms: String(started - lookupStart), elapsed_ms: String(Date.now() - started)});
             };
             const timer = setTimeout(() => finish('unconfirmed', 'timeout'), 30000);
             try {
+              if (token && !hasNote) pendingVideo = {token, finish};
               const pending = snapshot.confirm(user, kind(user) === 2 ? 'group' : 'user', snapshot.list,
                 response => finish(response?.success === true ? 'sent' : response?.success === false ? 'rejected' : 'unconfirmed', 'callback'));
               // 精确列表层的第四参由官方afterSend/onSendFinished调用，兼容新旧SDK。

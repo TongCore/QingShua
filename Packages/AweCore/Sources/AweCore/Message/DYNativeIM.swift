@@ -166,6 +166,17 @@ struct DYIMMessage: Equatable, Identifiable {
         case system(String)
         case unsupported(Int)
     }
+    // 只认可本次提交后、本人发出的正常视频卡片。评论分享也有 itemId，不能混用。
+    func confirmsForward(work: String, since: UInt64, me: UInt64, peer: UInt64?, previous: String) -> Bool {
+        guard me > 0, sender == me, serverID > 0, id != previous, createdMS >= since,
+              status == 0, !isSystem, !work.isEmpty, visible(to: me) else { return false }
+        if let peer, peer == 0 || !visible(to: peer) { return false }
+        guard let kind = (json["aweType"] as? NSNumber)?.intValue,
+              [800, 801, 802, 803, 11054, 11055].contains(kind),
+              case let .video(itemID, _, _, _, _, _) = body else { return false }
+        return itemID == work
+    }
+
     var body: Body {
         let o = json
         let awe = (o["aweType"] as? NSNumber)?.intValue ?? 0

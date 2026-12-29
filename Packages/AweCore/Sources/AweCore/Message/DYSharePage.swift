@@ -8,7 +8,7 @@ enum DYSharePage {
     private static let page: DYHiddenPage = {
         let page = DYHiddenPage(tag: "share", scripts: [DYWebScripts.shareBridge], idleSeconds: 600)
         page.configure = { config in
-            guard tunnelMode else { return }
+            guard tunnelMode, !useFullPage else { return }
             let controller = config.userContentController
             let rules = #"[{"trigger":{"url-filter":".*","resource-type":["media","font"]},"action":{"type":"block"}},{"trigger":{"url-filter":".*","if-domain":["*douyinpic.com"],"resource-type":["image"]},"action":{"type":"block"}},{"trigger":{"url-filter":".*","if-domain":["*douyinvod.com","v5-dy-ov-experiment.zjcdn.com"],"resource-type":["raw"]},"action":{"type":"block"}}]"#
             WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "awe-share-lean-2", encodedContentRuleList: rules) { [weak controller] list, _ in
@@ -22,6 +22,7 @@ enum DYSharePage {
 
     // 预热交给发送任务时保持正常调度，回执结束后恢复 WebKit 默认策略。
     private static var tunnelMode = false
+    private static var useFullPage = false
     private static var idlePolicy: WKPreferences.InactiveSchedulingPolicy?
     private static func open(_ url: URL) -> WKWebView? {
         let tunnel = DYNetPath.shared.usesTunnel
@@ -64,7 +65,7 @@ enum DYSharePage {
         unconfirmed.contains(url.lastPathComponent + "|" + recipient)
     }
 
-    static func reset() { warming?.cancel(); warming = nil; warmingURL = nil; page.close(); unconfirmed = [] }
+    static func reset() { warming?.cancel(); warming = nil; warmingURL = nil; page.close(); useFullPage = false; unconfirmed = [] }
 
     /// 预加载：工具条一开就先把作品页和分享框备好，点发送不用现等
     static func prewarm(_ url: URL) {
@@ -109,6 +110,9 @@ enum DYSharePage {
             guard page.web === web else { throw AweError.failed("分享页已关闭") }
             if status != "ready" {
                 page.close()
+                // 提交前恢复旧版完整页面，避免精简规则影响分享框初始化。
+                useFullPage = true
+                defer { useFullPage = false }
                 guard let fresh = open(url) else { throw AweError.failed("无法重新打开官方作品页") }
                 web = fresh
                 try await ready(web, url: url, work: work, recipient: recipient)
@@ -118,19 +122,45 @@ enum DYSharePage {
         try Task.checkCancellation()
         let t0 = Date()
         DYLiveModel.log("DDFORWARD panel_ms=\(Int(t0.timeIntervalSince(started) * 1000))")
+        let token = UUID().uuidString
+        let generation = AweClient.shared.generation
+        let since = UInt64(t0.timeIntervalSince1970 * 1000)
+        // 不阻塞快速回执。附言仍需官方回调，视频存在不能证明附言成功。
+        let verification = Task { @MainActor [web] in
+            guard note.isEmpty else { return }
+            let im = DYNativeIM.shared
+            for delay in [6, 8, 9] {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard !Task.isCancelled, page.web === web, generation == AweClient.shared.generation else { return }
+                guard let c = try? await im.conversation(conversation.id), c.id == conversation.id,
+                      !Task.isCancelled, generation == AweClient.shared.generation,
+                      (c.type == 2) == conversation.isGroup else { continue }
+                let peer: UInt64? = conversation.isGroup ? nil : (UInt64(conversation.peerUID) ?? 0)
+                if let peer, peer == 0 || (c.peerUID > 0 && c.peerUID != peer) { return }
+                guard let rows = try? await im.recentMessages(c, limit: 15) else { continue }
+                guard !Task.isCancelled, page.web === web, generation == AweClient.shared.generation else { return }
+                guard rows.contains(where: { $0.confirmsForward(work: work, since: since, me: im.selfUID,
+                                                               peer: peer, previous: conversation.lastID) }) else { continue }
+                _ = try? await web.callAsyncJavaScript("return window.__ddNativeForward?.confirmHistory(token);",
+                                                       arguments: ["token": token], contentWorld: .page)
+                return
+            }
+        }
+        defer { verification.cancel() }
         var source = "bridge"
         var state = "unconfirmed"
-        if let raw = try? await web.callAsyncJavaScript("return JSON.stringify(await window.__ddNativeForward.send(expected, recipient, note));",
-                                                        arguments: ["expected": work, "recipient": recipient, "note": note], contentWorld: .page) as? String,
+        if let raw = try? await web.callAsyncJavaScript("return JSON.stringify(await window.__ddNativeForward.send(expected, recipient, note, token));",
+                                                        arguments: ["expected": work, "recipient": recipient, "note": note, "token": token], contentWorld: .page) as? String,
            let o = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: String] {
             DYLiveModel.log("DDFORWARD lookup_ms=\(o["lookup_ms"] ?? "-") video_ms=\(o["elapsed_ms"] ?? "-") note_ms=\(o["note_ms"] ?? "-")")
             source = o["source"] ?? "unknown"
-            state = o["state"] == "sent" && o["source"] != "callback" ? "unconfirmed" : o["state"] ?? "unconfirmed"
+            state = o["state"] == "sent" && source != "callback" && !(source == "history" && note.isEmpty) ? "unconfirmed" : o["state"] ?? "unconfirmed"
         }
         // 分享框发完和网页发私信一样会换 sessionid，作废原生 cookie，免得接着轮询用旧的被判 session 异常
         DYNativeCookies.invalidate()
         DYLiveModel.log("DDFORWARD send=\(state) source=\(source) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
         if ["unconfirmed", "note-rejected", "note-unconfirmed"].contains(state) { unconfirmed.insert(once) }
+        if source == "timeout", page.web === web { page.close() }
         switch state {
         case "sent": return
         case "note-unavailable": throw AweError.failed("暂时无法附带留言")
@@ -195,7 +225,7 @@ enum DYSharePage {
                 }
                 // 弱网下作品页可能一直没有入口。仅在提交前允许重建一次。
                 let noEntry = state == "no-entry" && !recipient.isEmpty
-                let stuck = (state == "loading" && !recipient.isEmpty) || noEntry
+                let stuck = !recipient.isEmpty && ["loading", "no-entry", "no-confirm", "no-store", "no-list", "bridge"].contains(state)
                 let stale = stuck || ["missing-recipient", "empty", "wrong-work"].contains(state)
                 staleSince = stale ? (staleSince ?? Date()) : nil
                 if let staleSince {

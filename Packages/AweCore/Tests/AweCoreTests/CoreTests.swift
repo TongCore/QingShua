@@ -41,3 +41,25 @@ struct StreamRecoveryTests {
         #expect(next == received..<end)
     }
 }
+
+@Test func forwardRequiresFreshVisibleVideoFromSelf() {
+    var message = DYIMMessage(serverID: 42, type: 7, sender: 1, createdMS: 100,
+                              content: #"{"aweType":800,"itemId":"123"}"#)
+    func matches(_ work: String = "123", previous: String = "", since: UInt64 = 99,
+                 me: UInt64 = 1, peer: UInt64? = 2) -> Bool {
+        message.confirmsForward(work: work, since: since, me: me, peer: peer, previous: previous)
+    }
+    #expect(matches())
+    #expect(!matches("124"))
+    #expect(!matches(previous: "42"))
+    #expect(!matches(since: 101))
+    #expect(!matches(me: 3))
+    #expect(!matches(peer: 0))
+    message.ext["s:invisible"] = "2"
+    #expect(!matches())
+    message.ext = [:]
+    message.status = 1
+    #expect(!matches())
+    message.status = 0
+    #expect(matches(peer: nil))
+}
