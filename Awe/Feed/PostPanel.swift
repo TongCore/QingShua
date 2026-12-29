@@ -377,7 +377,10 @@ private struct PostHeader: View {
             HStack(spacing: 0) {
                 action(r.isLiked ? "heart.fill" : "heart", r.likes.short, "赞", tint: r.isLiked ? .brand : nil, bounce: r.pokes) { r.pokeLike(post, client: client, router: router) }
                 action(r.isCollected ? "star.fill" : "star", r.collects.short, "收藏", tint: r.isCollected ? .yellow : nil) { r.toggleCollect(post, client: client, router: router) }
-                Button { shares = true } label: { label("square.and.arrow.up", post.shares.short, nil) }.buttonStyle(.plain).accessibilityLabel("分享")
+                Button {
+                    Inbox.shared.prewarmShare(post)
+                    shares = true
+                } label: { label("square.and.arrow.up", post.shares.short, nil) }.buttonStyle(.plain).accessibilityLabel("分享")
                     .background(Color.clear.sheet(isPresented: $shares) { ShareSheet(post: post) })
                 MoreMenu(post: post, model: model, openSettings: openSettings) { label("ellipsis", nil, nil) }
             }

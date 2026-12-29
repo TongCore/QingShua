@@ -92,7 +92,10 @@ struct GlassBar: View {
                         .accessibilityLabel("赞")
                         .accessibilityValue(r.likes.short)
                         .accessibilityAddTraits(r.isLiked ? .isSelected : [])
-                        Button { shares = true } label: {
+                        Button {
+                            Inbox.shared.prewarmShare(post)
+                            shares = true
+                        } label: {
                             Image(systemName: "square.and.arrow.up")
                                 .font(.system(size: 20, weight: .medium))
                                 .foregroundStyle(.white)

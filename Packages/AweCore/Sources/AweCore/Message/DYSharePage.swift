@@ -236,7 +236,13 @@ enum DYSharePage {
             if page.failed || page.web !== web { throw AweError.failed("分享失败：网络连接失败") }
             if web.url?.lastPathComponent == work {
                 var state = "bridge"
-                if let raw = try? await web.evaluateJavaScript(DYWebScripts.openSharePanel) as? String,
+                // 同一次跨进程调用检查面板、作品和收件人。脚本异常时沿用原检查。
+                if tunnelMode, let result = try? await web.callAsyncJavaScript(
+                    "const panel = JSON.parse(" + DYWebScripts.openSharePanel + ").state; return panel === 'ready' ? window.__ddNativeForward.status(expected, recipient) : panel;",
+                    arguments: ["expected": work, "recipient": recipient], contentWorld: .page
+                ) as? String {
+                    state = result
+                } else if let raw = try? await web.evaluateJavaScript(DYWebScripts.openSharePanel) as? String,
                    let panel = (try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: String])?["state"] {
                     state = panel
                     if panel == "ready" {
@@ -279,7 +285,9 @@ enum DYSharePage {
                     if !ok { throw AweError.failed("请先完成安全验证") }
                 }
             }
-            try await Task.sleep(for: .milliseconds(round < 5 ? 100 : 250))
+            // 隧道下仅在前 3 秒加快检查，持续等待仍按原频率。
+            let fast = tunnelMode && Date().timeIntervalSince(started) < 3
+            try await Task.sleep(for: .milliseconds(round < 5 ? 100 : (fast ? 150 : 250)))
         }
         if !recipient.isEmpty && page.web === web { page.close() }
         throw AweError.failed(lastState + "，等待超时")
