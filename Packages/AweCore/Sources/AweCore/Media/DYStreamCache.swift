@@ -185,13 +185,24 @@ final class DYNetPath: @unchecked Sendable {
             }
     }
     private let lock = NSLock()
+    static let pathRestored = Notification.Name("Awe.stream.pathRestored")
+    private var previousRoute: String?
     private var _cellular = false
     var cellular: Bool { lock.lock(); defer { lock.unlock() }; return _cellular }
 
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
             let cell = path.status == .satisfied && (path.isExpensive || path.usesInterfaceType(.cellular))
-            self?.lock.lock(); self?._cellular = cell; self?.lock.unlock()
+            guard let self else { return }
+            // monitor 的串行回调中只记录可达性及主要接口，不因流量模式变化打断播放。
+            let route = path.status != .satisfied ? "offline" :
+                path.usesInterfaceType(.wifi) ? "wifi" : path.usesInterfaceType(.cellular) ? "cell" : "other"
+            let previous = previousRoute
+            previousRoute = route
+            lock.lock(); _cellular = cell; lock.unlock()
+            if let previous, previous != route, route != "offline" {
+                NotificationCenter.default.post(name: Self.pathRestored, object: nil)
+            }
         }
         monitor.start(queue: DispatchQueue(label: "douduo.netpath"))
     }
@@ -381,7 +392,8 @@ final class DYStreamStore: @unchecked Sendable {
         if moved { advancedAt = Date() }
         let leaving = previous != id ? entries.values.filter { $0.id == previous } : []
         lock.unlock()
-        DYStreamLoader.shared.bump()
+        if moved { DYStreamLoader.shared.bump() }
+        if previous != id { DYStreamLoader.shared.reprioritize() }
         logLeave(leaving)
         if previous != id, let e = entry(forVideo: id) { DYStreamLoader.shared.pump(e) }
         if previous != id { scheduleTrim() }
@@ -399,7 +411,7 @@ final class DYStreamStore: @unchecked Sendable {
         let leaving = changed ? entries.values.filter { $0.id == previous } : []
         lock.unlock()
         if let unmet { DYLiveModel.log("DDTTFB \(unmet.id.suffix(6)) ms=-1 src=buffered") }
-        if changed { DYStreamLoader.shared.bump(); scheduleTrim() }
+        if changed { DYStreamLoader.shared.bump(); DYStreamLoader.shared.reprioritize(); scheduleTrim() }
         logLeave(leaving)
         if let e = entry(forVideo: id) { DYStreamLoader.shared.pump(e) }
     }
@@ -672,7 +684,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
     private var _session = DYStreamLoader.makeSession()
     private var session: URLSession { lock.lock(); defer { lock.unlock() }; return _session }
     /// 正在收数据的连接（回前台时要整批作废）
-    private var live: [ObjectIdentifier: DYChunkStream] = [:]
+    private var live: [ObjectIdentifier: (id: String, stream: DYChunkStream)] = [:]
     private var backgroundAt: Date?
     private var lifecycle: [NSObjectProtocol] = []
 
@@ -693,7 +705,16 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
 
     /// 正在收数据的视频连接数
     var liveConnections: Int { lock.lock(); defer { lock.unlock() }; return live.count }
-    private func track(_ c: DYChunkStream) { lock.lock(); live[ObjectIdentifier(c)] = c; lock.unlock() }
+    private func track(_ c: DYChunkStream, id: String) {
+        lock.lock(); live[ObjectIdentifier(c)] = (id, c); lock.unlock()
+        c.raisePriority(DYStreamStore.shared.priority(id))
+    }
+
+    // 划到预热中的视频时立即提升连接优先级，不等首个数据块到达。
+    func reprioritize() {
+        lock.lock(); let pending = Array(live.values); lock.unlock()
+        for (id, stream) in pending { stream.raisePriority(DYStreamStore.shared.priority(id)) }
+    }
     private func untrack(_ id: ObjectIdentifier) { lock.lock(); live[id] = nil; lock.unlock() }
 
     /// App 挂起时系统把边下边播的连接冻住，回来后连接已死但任务还挂着：它占着「正在下这段」的标记，
@@ -709,7 +730,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
         let streams = Array(live.values)
         live.removeAll()
         lock.unlock()
-        streams.forEach { $0.abortForRevive() }
+        streams.forEach { $0.stream.abortForRevive() }
         old.finishTasksAndInvalidate()
         DYLiveModel.log("DDSTREAM revive away=\(Int(away))s aborted=\(streams.count)")
     }
@@ -723,11 +744,15 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
     private var gen: Int { lock.lock(); defer { lock.unlock() }; return generation }
 
     /// 超出允许范围的请求在这里等：播放位置推进 / 换条 / 超时 就回去重算
-    private func park(seconds: Double) async throws {
+    private func park(seconds: Double, waitingFor id: String? = nil) async throws {
         let start = gen
         let deadline = Date().addingTimeInterval(seconds)
-        while gen == start, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(150))
+        while Date() < deadline {
+            if let id {
+                // 其他视频进度变化无需唤醒预热请求。
+                if DYStreamStore.shared.isCurrent(id) { return }
+            } else if gen != start { return }
+            try await Task.sleep(for: .milliseconds(id == nil ? 150 : 250))
         }
     }
 
@@ -908,7 +933,11 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
 
     private func serve(_ req: AVAssetResourceLoadingRequest, entry e: DYStreamEntry) async {
         do {
-            try await ensureInfo(e)
+            do { try await ensureInfo(e) }
+            catch where DYStreamPlan.retryTransport(error) && DYStreamStore.shared.isCurrent(e.id) {
+                try await Task.sleep(for: .milliseconds(300))
+                try await ensureInfo(e)
+            }
             guard let total = e.total else { throw URLError(.badServerResponse) }
             if let info = req.contentInformationRequest {
                 info.contentType = "public.mpeg-4"
@@ -923,6 +952,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
             var revives = 0
             var waitInflightSince: Date?
             var parks = 0
+            var nextParkLog = Date.distantPast
             var idleSince: Date?
             // 跳着读：当前条拖进度条，或任何条读文件尾部的 moov → 给一个临时窗口，不受播放前瞻限制。
             // 预热中的条正常往后读不放开（否则每次重发请求都多下 8 秒，省流量就白做了）
@@ -1029,8 +1059,9 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                     }
                     let parkT0 = Date()
                     parks += 1
-                    try await park(seconds: 2)
-                    if Date().timeIntervalSince(parkT0) > 1 {
+                    try await park(seconds: 2, waitingFor: servingCurrent ? nil : e.id)
+                    if servingCurrent, Date() >= nextParkLog, Date().timeIntervalSince(parkT0) > 1 {
+                        nextParkLog = Date().addingTimeInterval(15)
                         DYLiveModel.log("DDSTREAMPARK \(e.id.suffix(6)) cur=\(DYStreamStore.shared.isCurrent(e.id)) pos=\(String(format: "%.1f", DYStreamStore.shared.position(e.id) ?? -1)) at=\(cursor / 1024)KB allowed=\(allowed / 1024)KB horizon=\(horizon / 1024)KB waited=\(Int(Date().timeIntervalSince(parkT0) * 1000))ms")
                     }
                     // 非当前条连续 park 太久 = 播放器已划走但资源没释放（泄漏）：主动结束请求，别在后台永远空转。
@@ -1060,10 +1091,14 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                         fed += Int64(piece.count)
                         DYStreamStore.shared.noteFed(e, upTo: fed)
                     }, priority: servingPriority)
-                } catch where DYChunkStream.isRevive(error) && revives < 3 {
+                } catch where revives < 3 && (DYChunkStream.isRevive(error) ||
+                    (servingCurrent && DYStreamPlan.retryTransport(error))) {
                     // 回前台作废了冻住的连接：从已经喂到的位置接着来，新连接马上重拉
                     revives += 1
                     cursor = fed
+                    if !DYChunkStream.isRevive(error) {
+                        try await Task.sleep(for: .milliseconds(250 * revives))
+                    }
                     continue
                 }
                 // 200 整条回来时没直接喂（fed 没动），下一轮从本地读
@@ -1137,6 +1172,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
         e.lock.unlock()
         for target in candidates {
             try Task.checkCancellation()
+            var delivered = false
             var r = URLRequest(url: target)
             DYMedia.headers.forEach { r.setValue($1, forHTTPHeaderField: $0) }
             r.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
@@ -1148,10 +1184,12 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                 chunks.onMetrics = { m in
                     guard DYStreamStore.shared.isCurrent(e.id), let t = m.transactionMetrics.last else { return }
                     func ms(_ a: Date?, _ b: Date?) -> Int { guard let a, let b else { return -1 }; return Int(b.timeIntervalSince(a) * 1000) }
+                    guard range.lowerBound == 0 || !t.isReusedConnection ||
+                          ms(t.requestStartDate, t.responseStartDate) >= 500 || t.responseStartDate == nil else { return }
                     DYLiveModel.log("DDSTREAMCONN \(e.id.suffix(6)) at=\(range.lowerBound / 1024)KB reused=\(t.isReusedConnection) dns=\(ms(t.domainLookupStartDate, t.domainLookupEndDate)) connect=\(ms(t.connectStartDate, t.connectEndDate)) tls=\(ms(t.secureConnectionStartDate, t.secureConnectionEndDate)) ttfb=\(ms(t.requestStartDate, t.responseStartDate)) proto=\(t.networkProtocolName ?? "-") host=\(t.request.url?.host ?? "-")")
                 }
                 let cid = ObjectIdentifier(chunks)
-                track(chunks)
+                track(chunks, id: e.id)
                 defer { chunks.cancel(); untrack(cid) }
                 let netT0 = Date()
                 let resp = try await chunks.response()
@@ -1161,7 +1199,9 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                     if DYStreamStore.shared.isCurrent(e.id) {
                         let ms = max(1, Int(Date().timeIntervalSince(netT0) * 1000))
                         let kb = (range.upperBound - range.lowerBound) / 1024
-                        DYLiveModel.log("DDSTREAMNET \(e.id.suffix(6)) \((resp as? HTTPURLResponse)?.statusCode ?? -1) at=\(range.lowerBound / 1024)KB len=\(kb)KB ttfb=\(ttfb)ms total=\(ms)ms \(kb * 1000 / Int64(ms))KB/s sink=\(sink != nil)")
+                        if range.lowerBound == 0 || ms >= 1000 || ttfb >= 500 || (resp as? HTTPURLResponse)?.statusCode != 206 {
+                            DYLiveModel.log("DDSTREAMNET \(e.id.suffix(6)) \((resp as? HTTPURLResponse)?.statusCode ?? -1) at=\(range.lowerBound / 1024)KB len=\(kb)KB ttfb=\(ttfb)ms total=\(ms)ms \(kb * 1000 / Int64(ms))KB/s sink=\(sink != nil)")
+                        }
                     }
                 }
                 guard let http = resp as? HTTPURLResponse, http.statusCode == 206 || http.statusCode == 200 else {
@@ -1190,10 +1230,14 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                 var buf = Data(); buf.reserveCapacity(64 * 1024)
                 func flush() throws {
                     try Task.checkCancellation()
-                    // 下到一半变成当前条：把这条连接的优先级提上去，别再被预热的连接压着
+                    // 划出保留池后停止旧播放连接；下一条和仍在池内的播放器继续使用缓存。
+                    if level == 1, !DYStreamStore.shared.isCurrent(e.id),
+                       !DYStreamStore.shared.isKept(e.id), DYStreamStore.shared.priority(e.id) < 0.5 {
+                        throw URLError(.resourceUnavailable)
+                    }
                     if level < 1, DYStreamStore.shared.isCurrent(e.id) { level = 1; chunks.raisePriority(1) }
                     e.lock.lock(); e.write(buf, at: offset); e.lock.unlock()
-                    feed?(buf)
+                    if let feed { delivered = true; feed(buf) }
                     DYStreamStore.shared.noteFetched(Int64(buf.count))
                     offset += Int64(buf.count)
                     buf.removeAll(keepingCapacity: true)
@@ -1211,7 +1255,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                 if error is CancellationError || Task.isCancelled { throw CancellationError() }
                 // 回前台作废的旧连接：不换地址、不清跳转结果，直接抛给调用方从「已写到哪」重算再拉
                 // （serve 已经按块喂过播放器，这里原地重下同一段会把重复字节喂进去）
-                if DYChunkStream.isRevive(error) { throw error }
+                if delivered || DYChunkStream.isRevive(error) || (error as? URLError)?.code == .resourceUnavailable { throw error }
                 if target == e.resolved { e.lock.lock(); e.resolved = nil; e.lock.unlock() }
                 lastError = error
             }

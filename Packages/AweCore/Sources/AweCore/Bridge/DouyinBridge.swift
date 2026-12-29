@@ -433,6 +433,8 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         authorFollowStates = [:]
         // 登录态可能已换成别的账号：自己的 sec_uid 下次用到时重新读
         selfSecCache = nil
+        commentIdentity = nil
+        identityEpoch &+= 1
         followSessionCache.invalidate()
         followSession = followSessionCache.generation
         pageDead = false
@@ -748,6 +750,8 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     }
     /// 自己的 sec_uid（拉「喜欢」列表要用）
     var selfSecCache: String?
+    var commentIdentity: (user: DYUser, at: Date)?
+    var identityEpoch = 0
 
     /// 后台「真人方式」评论页也用同一份：只要评论区，不要视频声音和全屏
     static var composerNoMediaJS: String { noMediaJS }

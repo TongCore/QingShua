@@ -107,6 +107,9 @@ public final class Inbox {
     @ObservationIgnored private var local = Local()
     @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private var lastRefresh = Date.distantPast
+    @ObservationIgnored private var strangerTask: Task<Void, Never>?
+    @ObservationIgnored private var strangerNext = Date.distantPast
+    @ObservationIgnored private var strangerDelay: TimeInterval = 15
     private static let file = URL.cachesDirectory.appending(path: "inbox.json")
 
     private init() {
@@ -119,6 +122,10 @@ public final class Inbox {
     func reset() {
         running?.cancel()
         running = nil
+        strangerTask?.cancel()
+        strangerTask = nil
+        strangerNext = .distantPast
+        strangerDelay = 15
         local = Local()
         conversations = []
         strangers = []
@@ -185,9 +192,27 @@ public final class Inbox {
     }
 
     public func refreshStrangers() async {
-        guard AweClient.shared.session == .signedIn, let list = try? await DYNativeIM.shared.strangerConversations().items else { return }
-        let users = await DYNativeIM.shared.users(list.map { ($0.peerUID, $0.peerSec) }, bridge: AweClient.shared.bridge)
-        strangers = settle(list.map { Conversation($0, user: users[String($0.peerUID)]) })
+        if let strangerTask { return await strangerTask.value }
+        guard AweClient.shared.session == .signedIn, Date() >= strangerNext else { return }
+        let generation = AweClient.shared.generation
+        let task = Task { [self] in
+            do {
+                let list = try await DYNativeIM.shared.strangerConversations().items
+                guard !Task.isCancelled, generation == AweClient.shared.generation else { return }
+                let users = await DYNativeIM.shared.users(list.map { ($0.peerUID, $0.peerSec) }, bridge: AweClient.shared.bridge)
+                guard !Task.isCancelled, generation == AweClient.shared.generation else { return }
+                strangers = settle(list.map { Conversation($0, user: users[String($0.peerUID)]) })
+                strangerDelay = 15
+                strangerNext = Date().addingTimeInterval(5)
+            } catch DYIMError.rejected(let reason) where reason.hasPrefix("409") {
+                guard !Task.isCancelled, generation == AweClient.shared.generation else { return }
+                strangerNext = Date().addingTimeInterval(strangerDelay)
+                strangerDelay = min(120, strangerDelay * 2)
+            } catch { return }
+        }
+        strangerTask = task
+        await task.value
+        if strangerTask == task { strangerTask = nil }
     }
 
     private func settle(_ rows: [Conversation]) -> [Conversation] {

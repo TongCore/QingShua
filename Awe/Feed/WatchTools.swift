@@ -38,13 +38,14 @@ struct WatchTools: View {
                     ToolItem(title: "保存", symbol: "square.and.arrow.down", action: .run(tools.save)),
                     ToolItem(title: "不感兴趣", symbol: "hand.thumbsdown", action: .run(tools.dislike)), settings]
         }
-        // 按原版：听抖音、倍速、清晰度、保存、不感兴趣都在长按轮盘里，工具只留导航；
+        // 按原版：听抖音、倍速、清晰度、不感兴趣在长按轮盘里，保存也可从工具条直接使用；
         // 轻刷的分享留在右侧竖条，图标样式和竖条里其他图标一致
         let share = ToolItem(title: "分享", symbol: "arrowshape.turn.up.right", action: .run {
             Inbox.shared.prewarmShare(post)
             shares = true
         })
-        return head + [share, settings]
+        let save = ToolItem(title: "保存", symbol: "square.and.arrow.down", action: .run(tools.save))
+        return head + [share, save, settings]
     }
 }
 
@@ -59,10 +60,19 @@ struct PostTools {
     /// 长按锁定的速度不一定在这几档里，也要列出来
     var rates: [Float] { Set([0.5, 0.75, 1, 1.25, 1.5, 2, 3, model.pool.rate]).sorted() }
 
+    private static var saving = Set<String>()
+
     func save() {
+        guard Self.saving.insert(post.id).inserted else { router.say("正在保存，请稍候"); return }
         router.say("正在保存")
         Task {
-            do { try await PhotoSaver.save(post); router.say("已保存到相册") } catch { router.handle(error) }
+            defer { Self.saving.remove(post.id) }
+            do {
+                try await PhotoSaver.save(post) { percent in
+                    router.say(percent == 100 ? "正在写入相册" : "正在下载 \(percent)%")
+                }
+                router.say("已保存到相册")
+            } catch { router.handle(error) }
         }
     }
 

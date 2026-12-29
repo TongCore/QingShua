@@ -139,20 +139,44 @@ public final class PlayerPool {
         leave(id)
         release(s)
         currentID = nil
-        positions[id] = at
+        positions[id] = at.isFinite ? max(0, at) : 0
         focus(post)
         if paused { pause() }
         if let surface { attach(surface, to: id) }
     }
 
+    @ObservationIgnored private var networkWatch: Task<Void, Never>?
+
     public init() {
         for s in slots { configure(s.player) }
+        networkWatch = Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: DYNetPath.pathRestored) {
+                guard !Task.isCancelled else { return }
+                self?.checkRecovery()
+            }
+        }
         #if DEBUG
         SoundTrack.log = { DYLiveModel.log("DDSOUND " + $0) }
         #endif
     }
 
+    // 切网后先让 AVPlayer 自行恢复，只重建仍在原处等待或失败的同一播放项。
+    private func checkRecovery() {
+        guard let id = currentID, let slot = slot(id), let item = slot.player.currentItem else { return }
+        let before = slot.time
+        Task { [weak self, weak item] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, let item, !self.userPaused, !self.suspended, !self.isAway,
+                  !self.isSeeking, self.clock.pendingQuality == nil, self.currentID == id,
+                  let active = self.slot(id), !active.leads, active.player.currentItem === item,
+                  item.status == .failed || (active.player.timeControlStatus == .waitingToPlayAtSpecifiedRate &&
+                    (!before.isFinite || abs(active.time - before) < 0.05)) else { return }
+            self.reload()
+        }
+    }
+
     deinit {
+        networkWatch?.cancel()
         DYStreamStore.shared.setKept(nil, owner: ObjectIdentifier(self))
     }
 

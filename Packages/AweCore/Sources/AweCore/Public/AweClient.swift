@@ -59,6 +59,7 @@ public final class AweClient {
     }
 
     private func sessionChanged() async {
+        for task in commentLoads.values { task.cancel() }
         DYNativeCookies.invalidate()
         bridge.reload()
         Resume.clear()
@@ -212,11 +213,25 @@ public final class AweClient {
 
     // MARK: 评论
 
+    // 仅合并同时请求的同一页，不缓存结果，发完评论仍可立即刷新。
+    private typealias CommentResult = (page: Page<Comment>, total: Int)
+    @ObservationIgnored private var commentLoads: [String: Task<CommentResult, Error>] = [:]
+
     public func comments(_ post: Post, _ cursor: String?) async throws -> (page: Page<Comment>, total: Int) {
-        try await wrap {
-            let r = try await self.bridge.fetchComments(post.id, cursor: Int(cursor ?? "0") ?? 0)
-            return (Page(r.items.map(Comment.init), String(r.cursor), r.hasMore), r.total)
+        let offset = Int(cursor ?? "0") ?? 0
+        let key = "\(generation)|\(post.id)|\(offset)"
+        if let pending = commentLoads[key] { return try await pending.value }
+        let task = Task { () throws -> CommentResult in
+            try Task.checkCancellation()
+            return try await self.wrap {
+                let r = try await self.bridge.fetchComments(post.id, cursor: offset)
+                try Task.checkCancellation()
+                return (Page(r.items.map(Comment.init), String(r.cursor), r.hasMore), r.total)
+            }
         }
+        commentLoads[key] = task
+        defer { commentLoads[key] = nil }
+        return try await task.value
     }
 
     public func replies(_ post: Post, to comment: Comment, _ cursor: String?) async throws -> Page<Comment> {
@@ -382,20 +397,27 @@ public final class AweClient {
     // MARK: 下载
 
     /// 下到临时目录，给「保存到相册」用。图集返回多张图，视频返回一个文件
-    public func download(_ post: Post) async throws -> (files: [URL], isVideo: Bool) {
+    public func download(_ post: Post, progress: @escaping @MainActor (Int) -> Void = { _ in }) async throws -> (files: [URL], isVideo: Bool) {
         let sources = post.isGallery ? post.images : [post.raw.play.flatMap(URL.init(string:))].compactMap { $0 }
         guard !sources.isEmpty else { throw AweError.failed("该作品无法保存") }
         if !post.isGallery, let local = DYVideoCache.localURL(post.id) { return ([local], true) }
+        let meter = SaveMeter(report: progress)
+        defer { meter.finished = true }
         var files: [URL] = []
         for (i, url) in sources.enumerated() {
             var r = URLRequest(url: url)
             DYMedia.headers.forEach { r.setValue($1, forHTTPHeaderField: $0) }
-            let (tmp, resp) = try await URLSession.shared.download(for: r)
+            let count = sources.count
+            let observer = SaveObserver { fraction in
+                Task { @MainActor in meter.update((Double(i) + fraction) / Double(count)) }
+            }
+            let (tmp, resp) = try await URLSession.shared.download(for: r, delegate: observer)
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw AweError.failed("下载失败，请稍后重试") }
             let to = FileManager.default.temporaryDirectory.appendingPathComponent("\(post.id)_\(i)." + (post.isGallery ? "img" : "mp4"))
             try? FileManager.default.removeItem(at: to)
             try FileManager.default.moveItem(at: tmp, to: to)
             files.append(to)
+            meter.update(Double(i + 1) / Double(sources.count))
         }
         return (files, !post.isGallery)
     }
@@ -453,5 +475,39 @@ public final class AweClient {
         do { return try await body() }
         catch is CancellationError { throw CancellationError() }
         catch { throw AweError.from(error) }
+    }
+}
+
+/// 多图按文件数折算进度。限制通知频率，完成后忽略排队中的回调。
+@MainActor
+private final class SaveMeter {
+    let report: @MainActor (Int) -> Void
+    var finished = false
+    private var last = 0
+    private var next = Date.distantPast
+    init(report: @escaping @MainActor (Int) -> Void) { self.report = report }
+    func update(_ fraction: Double) {
+        guard !finished, fraction.isFinite else { return }
+        let value = Int(min(1, max(0, fraction)) * 100)
+        guard value > last, value == 100 || Date() >= next else { return }
+        last = value
+        next = Date().addingTimeInterval(0.4)
+        report(value)
+    }
+}
+
+private final class SaveObserver: NSObject, URLSessionDownloadDelegate {
+    let report: @Sendable (Double) -> Void
+    init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {}
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite total: Int64) {
+        guard total > 0, totalBytesWritten < total else { return }
+        let step = max(1, total / 100)
+        if totalBytesWritten / step != (totalBytesWritten - bytesWritten) / step {
+            report(Double(totalBytesWritten) / Double(total))
+        }
     }
 }

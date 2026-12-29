@@ -4,6 +4,7 @@ import SwiftUI
 
 /// 消息：会话列表，互动消息和陌生人消息各占一行放在最上面
 struct MessagesScreen: View {
+    @Environment(\.scenePhase) private var phase
     @Environment(AweClient.self) private var client
     @Environment(Router.self) private var router
 
@@ -36,7 +37,8 @@ struct MessagesScreen: View {
         }
         .navigationTitle("消息")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: "\(client.generation)|\(client.session)") {
+        .task(id: "\(client.generation)|\(client.session)|\(phase)") {
+            guard phase == .active, client.session == .signedIn else { return }
             await router.countNotices()
             // 停在这一页时隔一会儿看一次新消息，离开就停
             while !Task.isCancelled {

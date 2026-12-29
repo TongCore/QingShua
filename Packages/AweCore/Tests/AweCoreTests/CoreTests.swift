@@ -21,3 +21,23 @@ struct LiveReadTests {
         }
     }
 }
+
+struct StreamRecoveryTests {
+    @Test func retriesOnlyTransientTransportErrors() {
+        for code: URLError.Code in [.networkConnectionLost, .notConnectedToInternet, .timedOut, .cannotConnectToHost] {
+            #expect(DYStreamPlan.retryTransport(URLError(code)))
+        }
+        #expect(!DYStreamPlan.retryTransport(URLError(.cancelled)))
+        #expect(!DYStreamPlan.retryTransport(URLError(.badServerResponse)))
+        #expect(!DYStreamPlan.retryTransport(URLError(.resourceUnavailable)))
+        #expect(!DYStreamPlan.retryTransport(NSError(domain: "Other", code: -1005)))
+    }
+
+    @Test func resumeAfterPartialChunk() {
+        let received: Int64 = 131072
+        let end: Int64 = 1048576
+        let ranges = DYStreamPlan.insert(0..<received, into: [])
+        let next = DYStreamPlan.nextFetch(need: received, ranges: ranges, total: end, allowed: end)
+        #expect(next == received..<end)
+    }
+}

@@ -83,7 +83,7 @@ extension DouyinBridge {
     /// data 是编码好的图片文件（不超过 10MB）；measured 是本地量的宽高和格式，ImageX 没回时兜底。
     func uploadCommentImage(_ data: Data, fileName: String, measured: DYImageXUploadResult? = nil) async throws -> DYImageXUploadResult {
         guard data.count <= DYImageXRequests.maxBytes else { throw DYImageXError.tooLarge }
-        let me = try await selfProfile()
+        let me = try await commentProfile()
         let cred = try await commentUploadCredential()
         return try await DYImageXUploader.upload(data, fileName: fileName, userID: me.uid, cred: cred,
                                                  measured: measured, userAgent: DouyinWeb.userAgent)

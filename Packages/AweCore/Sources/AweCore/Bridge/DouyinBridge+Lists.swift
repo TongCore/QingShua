@@ -151,10 +151,23 @@ extension DouyinBridge {
         return u.secUid
     }
 
+    // 仅复用当前会话近期从服务器读到的身份，登录检查仍走实时请求。
+    func commentProfile() async throws -> DYUser {
+        if let cached = commentIdentity, Date().timeIntervalSince(cached.at) < 60 {
+            return cached.user
+        }
+        return try await selfProfile()
+    }
+
     func selfProfile() async throws -> DYUser {
+        let epoch = identityEpoch
         let d = try await call(Self.selfJS, args: [:])
         let r = try JSONDecoder().decode(DYUserResp.self, from: d)
-        if let u = r.user, !u.secUid.isEmpty { return u }
+        if epoch == identityEpoch { commentIdentity = nil }
+        if let u = r.user, !u.secUid.isEmpty {
+            if epoch == identityEpoch { commentIdentity = (u, Date()) }
+            return u
+        }
         // 只有抖音明确回了「未登录」才说未登录：以前超时 / 断网 / 403 / 风控空包也报「抖音未登录」
         // 「我的」据此自动弹登录页、评论恢复页判成登录作废——隔天冷启动网络一慢，用户就以为每天都被退出了
         if r.status < 0 { throw DYError.bad("网络连接失败，请稍后重试") }
@@ -331,7 +344,7 @@ extension DouyinBridge {
         // 网页登录的会话不直发：App 自签直发评论连续第 4 条必被 403 并作废登录，评论只走签名页
         if image == nil, DYNative.enabled, DYNative.writeEnabled {
             DYLiveModel.log("DDSEND comment op=\(operationID) phase=native-start session=\(DYNativeTicket.hasTicket ? "native-login" : "web-login")")
-            let identity = try? await selfProfile()
+            let identity = try? await commentProfile()
             let t0 = Date().timeIntervalSince1970
             switch await DYNative.publishComment(awemeID, text: text, replyID: replyID, replyToReplyID: replyToReplyID,
                                                  meta: meta, ticketWeb: web, op: operationID) {
@@ -397,7 +410,7 @@ extension DouyinBridge {
             throw DYError.bad("评论发送失败，请稍后重试")
         }
         // 在写入前获取本次身份；无法获取时可发一次，但不能把列表里的其他评论当作确认。
-        let identity = try? await selfProfile()
+        let identity = try? await commentProfile()
         do {
             return try await publishViaAPI(awemeID, text: text, replyID: replyID, replyToReplyID: replyToReplyID,
                                            image: image, args: args, identity: identity, operationID: operationID, phase: "submit")
