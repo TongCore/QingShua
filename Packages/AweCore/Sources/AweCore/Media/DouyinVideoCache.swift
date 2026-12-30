@@ -20,11 +20,7 @@ enum DYVideoCache {
     }()
     private static let queue = DispatchQueue(label: "awe.video-cache", qos: .utility)
 
-    static func fileURL(_ id: String) -> URL {
-        // id 来自服务端，不许带路径分隔符穿出缓存目录
-        let safe = id.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression)
-        return dir.appendingPathComponent("\(safe.isEmpty ? "unknown" : safe).mp4")
-    }
+    static func fileURL(_ id: String) -> URL { dir.appendingPathComponent("\(id).mp4") }
 
     static func localURL(_ id: String) -> URL? {
         let f = fileURL(id)

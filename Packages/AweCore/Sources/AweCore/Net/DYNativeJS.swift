@@ -167,7 +167,7 @@ final class DYNativeJS {
         guard isPost || method.uppercased() == "GET" else { return ["s": -9, "t": ""] }
         let ck = await DYNativeCookies.load()
         let full = path.hasPrefix("http") ? path : DYNative.host + path
-        guard var comps = URLComponents(string: full), comps.scheme == "https", let host = comps.host,
+        guard var comps = URLComponents(string: full), let host = comps.host,
               host == "www.douyin.com" || host == "live.douyin.com" || host.hasSuffix(".douyin.com") else {
             return ["s": -8, "t": ""]
         }

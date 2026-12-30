@@ -413,8 +413,7 @@ public final class AweClient {
             }
             let (tmp, resp) = try await URLSession.shared.download(for: r, delegate: observer)
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw AweError.failed("下载失败，请稍后重试") }
-            let safeID = post.id.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression)
-            let to = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeID.isEmpty ? "unknown" : safeID)_\(i)." + (post.isGallery ? "img" : "mp4"))
+            let to = FileManager.default.temporaryDirectory.appendingPathComponent("\(post.id)_\(i)." + (post.isGallery ? "img" : "mp4"))
             try? FileManager.default.removeItem(at: to)
             try FileManager.default.moveItem(at: tmp, to: to)
             files.append(to)

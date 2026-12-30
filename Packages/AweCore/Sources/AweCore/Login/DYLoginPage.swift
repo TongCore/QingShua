@@ -7,7 +7,7 @@ import Combine
 enum DYLoginState {
     @MainActor static func sessionValue() async -> String? {
         let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
-        return cookies.first { $0.name == "sessionid" && ($0.domain == "douyin.com" || $0.domain.hasSuffix(".douyin.com")) && !$0.value.isEmpty }?.value
+        return cookies.first { $0.name == "sessionid" && $0.domain.hasSuffix("douyin.com") && !$0.value.isEmpty }?.value
     }
     @MainActor static func hasSession() async -> Bool { await sessionValue() != nil }
 }

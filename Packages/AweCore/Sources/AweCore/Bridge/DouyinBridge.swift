@@ -128,7 +128,7 @@ struct DYAweme: Identifiable, Codable, Equatable, Sendable {
         guard width.isFinite, height.isFinite, width > 0, height > 0 else { return 0 }
         return width / height
     }
-    var webURL: URL { URL(string: "https://www.douyin.com/video/" + (id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? "")) ?? URL(string: "https://www.douyin.com")! }
+    var webURL: URL { URL(string: "https://www.douyin.com/video/\(id)")! }
 }
 
 /// 点赞/收藏的结果：成功 / 没登录 / 其它失败（带原因）
@@ -259,7 +259,7 @@ struct DYLiveRoom: Identifiable, Decodable, Equatable {
         for k in ["HD1", "FULL_HD1", "SD2", "SD1"] { if let s = hls[k], let u = URL(string: s) { return u } }
         return hls.values.first.flatMap(URL.init(string:))
     }
-    var webURL: URL { URL(string: "https://live.douyin.com/" + (webRid.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? "")) ?? URL(string: "https://live.douyin.com")! }
+    var webURL: URL { URL(string: "https://live.douyin.com/\(webRid)")! }
 
     /// 可播线路，从高清开始
     var liveStreams: [URL] {
@@ -609,11 +609,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         let s = action.request.url?.scheme?.lowercased() ?? ""
-        // 主框架只许 https：隐藏页带着登录态和注入脚本，不许被降级到明文页；子框架（验证码等）放行 http/https
-        let ok = action.targetFrame?.isMainFrame == true
-            ? ["https", "about", "blob", "data"].contains(s)
-            : ["http", "https", "about", "blob", "data"].contains(s)
-        decisionHandler(ok ? .allow : .cancel)
+        decisionHandler(["http", "https", "about", "blob", "data"].contains(s) ? .allow : .cancel)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

@@ -42,9 +42,7 @@ final class Updater {
     private func newest() async throws -> String? {
         let (_, r) = try await session.data(from: URL(string: Self.site + "/releases/latest")!)
         guard let to = (r as? HTTPURLResponse)?.value(forHTTPHeaderField: "Location").flatMap(URL.init(string:)) else { throw CheckError() }
-        guard to.scheme == "https", to.host == "github.com", to.pathComponents.contains("tag") else { return nil }
-        let tag = to.lastPathComponent
-        return tag.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]*$", options: .regularExpression) != nil ? tag : nil
+        return to.pathComponents.contains("tag") ? to.lastPathComponent : nil
     }
 
     /// 没有更新的就是 nil
@@ -58,7 +56,6 @@ final class Updater {
         let entry = await feed.components(separatedBy: "<entry>").first { $0.contains("/releases/tag/\(tag)\"") } ?? ""
         let list = await files
         let path = list.firstMatch(of: /href="([^"]+\.ipa)"/).map { String($0.1) }
-            .flatMap { $0.hasPrefix("/\(Self.repo)/releases/download/") ? $0 : nil }
         return Release(version: latest,
                        notes: entry.firstMatch(of: /<content[^>]*>([\s\S]*?)<\/content>/).map { Self.plain(String($0.1)) } ?? "",
                        date: entry.firstMatch(of: /<updated>([^<]+)</).flatMap { try? Date(String($0.1), strategy: .iso8601) },
