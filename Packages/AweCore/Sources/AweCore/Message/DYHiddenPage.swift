@@ -119,7 +119,11 @@ final class DYHiddenPage: NSObject, WKNavigationDelegate {
 
     /// 网页里除了 http 之外的跳转（打开抖音 app 之类）一律不理
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        let ok = ["http", "https", "about", "blob", "data"].contains(action.request.url?.scheme?.lowercased() ?? "")
+        let s = action.request.url?.scheme?.lowercased() ?? ""
+        // 主框架只许 https（同签名页）；子框架放行 http/https
+        let ok = action.targetFrame?.isMainFrame == true
+            ? ["https", "about", "blob", "data"].contains(s)
+            : ["http", "https", "about", "blob", "data"].contains(s)
         // +2：不交给系统按通用链接打开抖音
         decisionHandler(ok ? WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2) ?? .allow : .cancel)
     }

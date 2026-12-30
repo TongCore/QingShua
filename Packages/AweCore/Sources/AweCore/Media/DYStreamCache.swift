@@ -363,7 +363,8 @@ final class DYStreamStore: @unchecked Sendable {
     @discardableResult
     func register(_ item: DYAweme, remote: URL) -> String {
         let chosen = DYVideoQuality.choice(for: item)
-        let key = chosen.map { item.id + "~" + String($0.res) } ?? item.id
+        let safeID = item.id.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression)
+        let key = chosen.map { safeID + "~" + String($0.res) } ?? safeID
         var sources = [chosen?.url, remote, item.play.flatMap(URL.init(string:)), item.playAlt.flatMap(URL.init(string:))].compactMap { $0 }
         var seen = Set<URL>(); sources = sources.filter { seen.insert($0).inserted }
         lock.lock(); defer { lock.unlock() }

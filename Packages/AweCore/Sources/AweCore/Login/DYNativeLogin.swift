@@ -467,9 +467,9 @@ final class DYNativeLogin: ObservableObject {
 
     /// 跟着登录重定向把会话坐实，再进一次首页让 msToken / 票据落定
     private func completeLogin(redirect: String) async -> Bool {
-        var url = redirect.isEmpty ? URL(string: DYPassport.host + "/")! : URL(string: redirect, relativeTo: URL(string: DYPassport.host))!
+        var url = URL(string: redirect, relativeTo: URL(string: DYPassport.host)) ?? URL(string: DYPassport.host + "/")!
         for _ in 0..<6 {
-            guard url.host?.hasSuffix("douyin.com") == true else { break }
+            guard url.scheme == "https", let host = url.host, host == "douyin.com" || host.hasSuffix(".douyin.com") else { break }
             let r = await send("GET", url, headers: ["Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                                                            "Referer": DYPassport.host + "/", "User-Agent": DYPassport.userAgent],
                                      followRedirect: false)

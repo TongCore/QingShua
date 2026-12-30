@@ -85,7 +85,11 @@ public struct Post: Identifiable, Hashable, Sendable {
     /// 作者声明，比如「内容由AI生成」
     public var declaration: String? { raw.aiDeclaration.flatMap { $0.isEmpty ? nil : $0 } }
     public var published: Date? { raw.publishedAt.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
-    public var webURL: URL { raw.live.map { URL(string: "https://live.douyin.com/\($0.webRid)")! } ?? raw.webURL }
+    public var webURL: URL {
+        guard let rid = raw.live?.webRid else { return raw.webURL }
+        let safe = rid.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? ""
+        return URL(string: "https://live.douyin.com/" + safe) ?? raw.webURL
+    }
 
     /// 这条视频真有的清晰度，从高到低
     public var qualities: [Quality] {
